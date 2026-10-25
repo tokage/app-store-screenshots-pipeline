@@ -1,6 +1,7 @@
 {
   "_comment": "设备身份的唯一出口。脚本、Fastfile、Snapfile、美化工程都要从这里取值，任何一处再写死设备名就是下一个静默抓错设备的来源。复制到 fastlane/device-profiles.json 后改值。",
   "_naming_rule": "name 只是显示标签，查重按 (simType, runtime) 规格走 —— 全机每种规格一台，多个项目共用，项目数增加不会产生新设备。只有需要长期独享（两个项目要不同 iOS 版本或不同种子库）时才在名字前加项目前缀分家。名字里带上 app 标识，--prune 时才判断得出归属。",
+  "_pixels_rule": "pixels 是「允许通过的出图尺寸」白名单，只写竖置那一项。折叠设备一律出内屏竖置；把横屏尺寸（如 2853x2007）写进来，横着拍的图就会静默通过探针门，商店页上出现一张躺倒的截图。duo_pose.sh 另有一条「宽必须小于高」的硬判据兜底。",
   "default": "iphone-69",
   "profiles": {
     "iphone-69": {
@@ -23,7 +24,7 @@
       "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-1",
       "udidFile": "fastlane/.simulator-udid-duo",
       "ascType": "IPHONE_DUO",
-      "pixels": ["2007x2853", "2853x2007"],
+      "pixels": ["2007x2853"],
       "editorDevice": "iphone-duo",
       "exportSize": "2007x2853",
       "shotsDir": "fastlane/screenshots-duo",

@@ -237,9 +237,9 @@
         "steps": [
           "brew install skarol/tap/duoctl",
           "验证：duoctl state 能读出铰链角度",
-          "展开内屏后必须等画面真的转过去再判定姿态"
+          "展开内屏后先读方向：竖置不转，横置只转一次；转完必须等画面真的转过去再判定"
         ],
-        "verify": "duoctl state 返回 inner + portrait，且探针图尺寸落在该设备的 pixels 集合里",
+        "verify": "duoctl state 返回 inner + portrait（竖置时零次 rotate，横置只 rotate 一次），且探针图尺寸落在该设备的 pixels 集合里",
         "security": "只操作模拟器铰链，不触碰真机与网络",
         "verified_at": "2026-10-25",
         "applies_to_version": "duoctl 0.x"

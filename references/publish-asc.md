@@ -9,7 +9,7 @@
 | 设备 | ASC 显示类型 | 像素 | 备注 |
 |---|---|---|---|
 | iPhone 6.9" | `IPHONE_67` | 1320×2868 | 常规 iPhone 套 |
-| iPhone Duo（内屏展开） | `IPHONE_DUO` | 2007×2853（或横 2853×2007） | **独立槽，不替代**常规 iPhone 套 |
+| iPhone Duo（内屏展开） | `IPHONE_DUO` | 2007×2853（**只出竖置**） | **独立槽，不替代**常规 iPhone 套 |
 | iPad Pro 13" | `IPAD_PRO_3GEN_129` | 2064×2752 | |
 
 把 6.9" 的图写进 `IPHONE_65` 会让真机商店页继续显示旧套装——这是真实事故，不是假设。
@@ -58,6 +58,23 @@ asc screenshots list --app "$APP" --version "$VER"
    ```
 
 ## 二、文案
+
+### 元数据三目录，单向流动
+
+「最新版文案在哪」必须有确定答案，否则抓图前那一门没法判。约定三处，方向单向：
+
+| 目录 | 角色 | 谁写 | 用来回答什么 |
+|---|---|---|---|
+| `asc-metadata/metadata/<ASC 码>/*.txt` | 编辑源 | 人 | 这版准备写什么 |
+| `asc-metadata/canonical/version/<ver>/*.json` | 推送物（`plan`/`apply` 的输入） | 由编辑源生成 | **要发布的那版文案就是这里** |
+| `asc-metadata/live/` | 线上现状快照，只读 | `asc metadata pull` | 线上现在是什么，验收比对用 |
+
+⛔ 不手改 `canonical`，不拿 `live` 当编辑源。`live` 只有一个用途：推完 `pull` 回来逐字段比 ——
+那是**唯一可信的验收**。
+
+目录名一律是 **ASC 码**（`en-US` / `de-DE` / `pt-BR`），不是工程内部码（`en` / `de` / `pt`）。
+截图前那一门检查的就是 `canonical/version/<ver>/` 是否存在 —— 不存在说明这版文案还没稿，
+必须问，不能默认沿用上一版。
 
 ### 五步，每步都停下来看
 

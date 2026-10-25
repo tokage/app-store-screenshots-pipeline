@@ -21,8 +21,8 @@
     python3 verify_shots.py --root fastlane/screenshots --locales en,de,ja \
         --expect-size 1320x2868 --expect-count 6
 
-    # 尺寸允许多种（横竖都收）
-    python3 verify_shots.py ... --expect-size 2007x2853,2853x2007
+    # 单一尺寸（推荐）：折叠设备只收内屏竖置，别把横屏尺寸写进白名单
+    python3 verify_shots.py ... --expect-size 2007x2853
 
 退出码：0 全过；1 有区不合格；2 参数或目录错误。
 """

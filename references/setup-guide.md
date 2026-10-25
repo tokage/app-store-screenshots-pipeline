@@ -178,8 +178,10 @@ duoctl state        # 能读出铰链角度才算可用
 ```
 
 没有它就只能手动摆姿态，或者跳过该设备——其它设备不受影响。
-姿态切换的正确时序（rotate 之后必须等画面真的转过去再判定）见
-[references/foldable-and-multishot.md](foldable-and-multishot.md)。
+姿态规则：目标永远是**内屏 + 竖置**；展开后先读方向，**竖置就不转**，横置**只转一次**，
+转完必须等画面真的转过去再判定。完整时序（含为什么不能连转）见
+[references/foldable-and-multishot.md](foldable-and-multishot.md)，脚本出口是
+`scripts/duo_pose.sh`。
 
 **判定姿态不要拿屏幕宽度当门**，宽度会随旋转时序漂移；只看 `duoctl` 报的
 展开态与外屏/内屏状态。

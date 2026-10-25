@@ -14,6 +14,12 @@
 #   ⛔ 转完必须等画面转过去再判定：`rotate` 返回时只是事件发出去了，界面还在转。
 #   立刻读状态会读到过渡中的画面（实测：duoctl state 已报 portrait，抓出来的图仍是上一姿态）。
 #
+#   ⛔ 目标姿态是「内屏 + 竖置」。展开之后**先读方向再决定要不要转**：
+#       已是竖置 → 一次都不转，直接进探针
+#       是横置   → 只转一次
+#   连转的后果不只是多花几秒：第二次 rotate 会把刚转好的画面再转回去，而 duoctl
+#   每次调用都返回成功，现场看起来像是"姿态怎么都摆不上"。
+#
 # 用法
 #   bash scripts/duo_pose.sh                    # 默认档案
 #   bash scripts/duo_pose.sh iphone-duo         # 显式档案
@@ -22,7 +28,7 @@
 #
 # 退出码
 #   0 已是内屏竖屏（或该档案不是折叠设备，无需摆姿态）
-#   1 三轮都没摆成，或姿态对了但出图像素不在档案允许集里
+#   1 三次 open 仍未进内屏；或方向转过一次仍不竖；或出图不是内屏竖置（横置/像素不符）
 #   2 缺 duoctl / 缺 UDID 文件 / 缺档案
 
 set -uo pipefail
@@ -85,20 +91,50 @@ verify() {
   return 1
 }
 
-# 最多三轮：偶发「open 成功但界面还停在外屏」的过渡态，重来一遍即可。
-attempt=0
-while (( attempt < 3 )); do
-  attempt=$((attempt + 1))
-  duoctl open >/dev/null 2>&1
-  sleep "$SETTLE"
-  # ⛔ 不要在 rotate 之后立刻校验。
+# ---------------------------------------------------------------- 1. 展开内屏
+# 只做 open，**不做 rotate**。展开与旋转是两件事，混在一个循环里必然出现
+# 「本来就竖着，又被转了一次」的连转。
+# 已经在内屏就不 open：多一次 open 就多一次展开转场，白等 SETTLE。
+ensure_inner() {
+  local i
+  for i in 1 2 3; do
+    [[ "$(pose_field activeScreen)" == "inner" ]] && return 0
+    duoctl open >/dev/null 2>&1
+    sleep "$SETTLE"
+  done
+  [[ "$(pose_field activeScreen)" == "inner" ]]
+}
+
+if ! ensure_inner; then
+  echo "✗ [${DEV_PROFILE:-?}] 三次 open 仍未进内屏，抓图会得到外屏尺寸。" >&2
+  echo "  duoctl state 现状：" >&2
+  duoctl state >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------- 2. 方向
+# ⛔ 竖置直接用，一次都不转；横置只转一次。转完不再转 —— 转不过去是别的原因
+# （铰链角度、App 不支持该方向），再转只会把画面转回去。
+ORIENT="$(pose_field orientation)"
+ROTATED=0
+if [[ "$ORIENT" == "portrait" ]]; then
+  echo ">> 内屏已是竖置，不转屏"
+else
+  echo ">> 内屏当前 ${ORIENT:-未知}，转竖一次（只此一次）"
   duoctl rotate portrait >/dev/null 2>&1
-  sleep "$SETTLE"
-  verify && break
-done
+  ROTATED=1
+  sleep "$SETTLE"          # rotate 只把事件发出去，画面还在转
+fi
 
 if ! verify; then
-  echo "✗ [${DEV_PROFILE:-?}] 三轮都没摆成内屏竖屏，抓图会得到外屏尺寸。" >&2
+  echo "✗ [${DEV_PROFILE:-?}] 姿态未到位，抓图会得到错误尺寸。" >&2
+  if (( ROTATED )); then
+    echo "  已转过一次，**不再连转**：连转会把画面转回去，而且 duoctl 每次都返回成功。" >&2
+    echo "  处置：先 shutdown 该设备再重跑本脚本；仍不行就人工在 Device Hub 看铰链角度。" >&2
+  else
+    echo "  本来就是竖置却校验不过，说明不是方向问题（多半还在展开转场里）。" >&2
+    echo "  处置：shutdown 该设备后重跑本脚本。" >&2
+  fi
   echo "  duoctl state 现状：" >&2
   duoctl state >&2
   exit 1
@@ -112,13 +148,29 @@ dims=$(sips -g pixelWidth -g pixelHeight "$probe" 2>/dev/null \
          | awk '/pixelWidth/{w=$2}/pixelHeight/{h=$2}END{print w"x"h}')
 rm -f "$probe"
 
+if [[ ! "$dims" =~ ^[0-9]+x[0-9]+$ ]]; then
+  echo "✗ [${DEV_PROFILE:-?}] 探针图读不到尺寸（${dims:-空}），不能确认姿态" >&2
+  exit 1
+fi
+
+# ⛔ 竖置是硬规则，不靠白名单兜底：宽 ≥ 高就是横置。即便有人把横屏尺寸写进
+# DEV_PIXELS，这一条也不放行 —— 躺倒的截图上了商店页不会报错，只会很难看。
+# 2007×2853 是 Duo 内屏竖置，2853×2007 是横置，两者像素总数一样。
+probe_w="${dims%x*}"
+probe_h="${dims#*x}"
+if (( probe_w >= probe_h )); then
+  echo "✗ [${DEV_PROFILE:-?}] 出图 ${dims} 是横置，本流水线只出内屏竖置。" >&2
+  echo "  处置：shutdown 后重跑，别在横置上继续转 —— 连转会把画面转回去。" >&2
+  exit 1
+fi
+
 hit=0
 for allowed in ${DEV_PIXELS:-}; do
   [[ "$dims" == "$allowed" ]] && hit=1 && break
 done
 
 if (( hit == 0 )); then
-  echo "✗ [${DEV_PROFILE:-?}] 姿态已是内屏，但出图 ${dims:-未知} ∉ {${DEV_PIXELS:-空}}" >&2
+  echo "✗ [${DEV_PROFILE:-?}] 姿态已是内屏竖置，但出图 ${dims:-未知} ∉ {${DEV_PIXELS:-空}}" >&2
   exit 1
 fi
 

@@ -6,7 +6,7 @@
 | 阶段 | 干什么 | 门 |
 |---|---|---|
 | 0 | 环境体检 + 读设备档案 + 绑定模拟器 | 缺必需项就停；设备是「复用」不是「新建」 |
-| 1 | 对照线上现状、定场景文案、抓截图 | `slides` 文案定稿；张数 / 尺寸 / mtime / 跨区 md5 |
+| 1 | **先过文案门**，再对照线上现状、定场景文案、抓截图 | `preflight_listing.py` 绿了才许开拍；然后张数 / 尺寸 / mtime / 跨区 md5 |
 | 2 | 注入美化工程 | 张数 / 尺寸 / 跨区同格一致 / 覆盖保护 |
 | 3 | 起编辑器并证明它真的能渲染 | 真浏览器 DOM 无运行时错误 |
 | 4 | 导出并整理成 ASC 上传树 | 语言码 / 槽位 / 张数 / 版本号 |
@@ -81,9 +81,10 @@ skill-dependencies.json      依赖清单（能力 / 检查 / 配置 / 降级）
 references/                  按问题域分的细节，遇到问题再翻
 scripts/
   check_environment.py       四态体检
+  preflight_listing.py       截图前文案门（缺文案 exit 1，不许开拍）
   device_profile.sh          设备身份唯一出口（JSON → DEV_*）
   init_simulator.sh          设备绑定：复用优先 / UDID 落盘 / --prune 清场
-  duo_pose.sh                折叠姿态：摆 + 等画面 + 像素校验
+  duo_pose.sh                折叠姿态：展开 → 竖置不转 / 横置只转一次 → 像素校验
   verify_shots.py            抓图收货门
   inject_screenshots.py      注入四门
   stage_beautified.sh        导出树 → ASC 上传树

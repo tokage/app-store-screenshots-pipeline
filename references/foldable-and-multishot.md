@@ -17,16 +17,28 @@ brew install skarol/tap/duoctl
 # 由 locationd 折算成铰链角度。
 ```
 
-### 顺序（顺序错了就是白等）
+### 顺序：先展开，再判方向，横置才转
+
+目标姿态只有一个：**内屏 + 竖置**。展开和旋转是两件事，不能串成一个无条件序列。
 
 ```bash
-duoctl open                       # 展开内屏
+duoctl open                       # 内屏（已在内屏就别再 open，白等一次展开转场）
 sleep "$POSE_SETTLE"              # 等 4s；state 先于画面就报新姿态
-duoctl rotate portrait            # 内屏转竖
+duoctl state                      # 读 activeScreen 与 orientation
+#   竖置 → 到此为止，一次都不转
+#   横置 → 只转一次：
+duoctl rotate portrait            # ⛔ 仅此一次
 sleep "$POSE_SETTLE"              # 再等；⛔ 不要在 rotate 后立刻判定
-duoctl state                      # 校验 inner + portrait，不满足最多重试三轮
+duoctl state                      # 校验 inner + portrait
 # 兜底判据：拍一张探针图，比像素是否落在 profile 的 pixels 集合里
 ```
+
+**⛔ 不要连转。** 展开后系统给的方向不一定是竖的（宽屏常落在横置），所以「先读再转」
+是必须的；而一旦转过就**不要再转第二次**——第二次 rotate 会把刚转好的画面再转回去，
+而 duoctl 每次调用都返回成功，现场表现就是"怎么摆都摆不上"。转一次仍不竖，说明原因
+不在方向（铰链角度、App 支持的 orientations），先 `shutdown` 重来，别继续转。
+
+这组规则有脚本出口，不要手写：`bash scripts/duo_pose.sh <profile>`。
 
 **⛔ 最常见的坑**：`state` 已经报 `inner + portrait`，画面还在旧姿态上。判定必须以**图像像素**为准，
 不以 `state` 为准。

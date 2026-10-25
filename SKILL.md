@@ -89,11 +89,42 @@ bash scripts/init_simulator.sh <profile> --prune   # 清掉本档案名下多余
 
 ## 阶段 1 — 抓无框截图
 
-**先定拍什么、先写文案，再按快门。** 顺序反了就是「图按 slug 走、文案按 index 走」，
-两边对不上要等上传完在商店页上才发现。
+### 门 0（BLOCKING）：两份材料没落位，不许开拍
+
+先把两样东西的**位置**指清楚。缺任何一项就停下来问用户 —— **没有截图场景文案时，
+不许启动任何抓图命令**（不许 `xcodebuild test`、不许 shoot lane、不许 `simctl` 摆姿态）。
+
+| 材料 | 是什么 | 位置 | 判据 |
+|---|---|---|---|
+| 截图场景文案 | 每格拍哪个界面、图上写什么字、应该看到什么 | `listing.json` 的 `slides`；原文在 `sources.slides` 指的分镜文档 | 每格 `slug/scene/title/caption/expect` 非空 |
+| 最新版 ASC 元数据 | **要发布的那个版本**的 whatsNew / promotionalText | 编辑源在 `asc-metadata/metadata/<ASC 码>/`；推送物在 `canonical/version/<ver>/`；`sources.releaseNotes` 指它 | 该版本目录存在，且每个语言区有稿 |
+
+```bash
+python3 scripts/preflight_listing.py --listing listing.json \
+  --metadata-root asc-metadata --version "$VERSION"
+```
+
+`exit 1` = 不放行。输出会把阻塞项分两段：**必须补**（slug 重复、格数不符这类写错）
+与**必须问**（文案缺失、路径不存在、这版还没稿）—— 后者只能由用户答复。
+
+缺了就问，问法固定三选一：
+
+- **A 给路径**：分镜文档在哪 / 本版更新说明在哪 → 按它填进 `listing.json`，再跑一次门
+- **B 授权起草**：按 App 现状写草稿，**逐条**给用户确认，确认后才开拍
+- **C 沿用线上**：先 `asc screenshots list` 看线上既有套装逐张反推分镜；更新说明用
+  `asc metadata pull` 拉本版或上一版原文作基线
+
+> 「最新版」= **要发布的那个 version**，不是随手一个 live 快照。新建版本**不继承**
+> `whatsNew` 与 `promotionalText`，所以版本目录不存在本身就意味着"这版文案还没稿"，
+> 必须问，不能默认沿用上一版。
+> 完整契约与询问模板见 [references/listing-and-devices.md](references/listing-and-devices.md)。
+
+⛔ 四不许：**自己编文案** / **留 `TODO` 占位开拍** / **说「先拍着文案后补」** /
+**用上一版文案却不声明版本**。美化阶段每一格都要显示文字，后补等于重导一遍；
+更糟的是文案决定构图意图，场景一开始就可能选错。
 
 > **逐步清单**：[references/per-locale-runbook.md](references/per-locale-runbook.md)
-> —— 一次性准备 4 步、每区循环 14 步、收尾 3 步，**每步一个判据**。
+> —— A0 先过本门，然后一次性准备 4 步 + 收尾 3 步、每区循环 14 步，**每步一个判据**。
 > 骨架与约束对所有项目一样，差异只在几个占位符（bundle id / lane 名 / 目标尺寸）。
 > **不许跳步**：判据不过就停在原地，跳过的步必须记成"未验证"，不许写成"通过"。
 > 下面的 1–5 是**决策与门**，runbook 是**手怎么动**，两者不重复。
@@ -108,18 +139,18 @@ bash scripts/init_simulator.sh <profile> --prune   # 清掉本档案名下多余
    输出 `Set ID / Display Type / Screenshot ID / File Name / File Size / State`。
    常见发现：线上本来就有 6 张、只想换其中一张 —— 那就别整批重传。
 
-2. **把场景文案定稿进 `listing.json` 的 `slides`**（没有就按
-   [references/listing-and-devices.md](references/listing-and-devices.md) 从 README / PRD /
-   `*.xcstrings` / Fastfile / Snapfile 抽取，并让用户确认）：
+2. **把场景文案落成 `listing.json` 的 `slides`**（门 0 要求它存在，这一步是把
+   分镜文档里的原文搬进 JSON）：
 
    ```jsonc
    "slides": [
-     { "index": 1, "slug": "01-on-today", "scene": "首页-当天", "title": "…", "caption": "…" }
+     { "index": 1, "slug": "01-on-today", "scene": "首页-当天", "title": "…", "caption": "…",
+       "expect": "有照片，且能看到年份分组" }
    ]
    ```
 
    `slug` 必须与后面 `inject_screenshots.py --slugs` 一字不差；`title` / `caption` 是
-   美化稿上真正显示的字，不是内部说明。**这一层不写完不进第 3 步。**
+   美化稿上真正显示的字，不是内部说明。写完**重跑门 0**，绿了才进第 3 步。
 
 3. 抓图走项目的 snapshot lane（**不要** frameit——机身由美化工程画）：
 
@@ -142,9 +173,10 @@ bash scripts/init_simulator.sh <profile> --prune   # 清掉本档案名下多余
    bash scripts/duo_pose.sh <profile>    # 非折叠档案静默跳过，可直接无条件调用
    ```
 
-   它做三件手工做不可靠的事：`duoctl open` → 等 → `duoctl rotate portrait` → 再等 →
-   校验 `inner + portrait` → **真抓一张探针图比像素**。最多重试三轮。
-   `duoctl state` 已报新姿态但画面还在旧姿态是常态，所以判定必须以像素为准。
+   目标姿态固定为**内屏 + 竖置**。它做四件手工做不可靠的事：展开内屏 → **读方向**
+   → 竖置直接用、横置**只转一次** → 校验 `inner + portrait` → **真抓一张探针图比像素**。
+   ⛔ 竖置时一次都不转，转过的也不再转第二下 —— 第二下会把画面转回去，而 duoctl
+   每次都返回成功。`duoctl state` 已报新姿态但画面还在旧姿态是常态，判定必须以像素为准。
    时序细节与半折布局约束见 [references/foldable-and-multishot.md](references/foldable-and-multishot.md)。
 
 5. **门：收货门。**
@@ -306,7 +338,10 @@ bash scripts/publish_asc.sh --app-id "$APP_ID" --version "$VERSION" \
 - 不拿屏幕宽度当折叠姿态的判据。
 - 不把"跳过的门"写成"通过"。
 - **不许跳 runbook 的步**（每步的判据是停下来的理由，不是参考）。
-- **不在没定 `slides` 文案的情况下开拍**（图与文案会各走各的）。
+- **不在截图场景文案未落位时启动抓图**（门 0 没过就不开拍：不许 `xcodebuild test`、
+  不许 shoot lane、不许先摆姿态）。缺文案只许去问，三选一答复之前不动手。
+- **不自己编文案、不留 `TODO` 占位、不说「先拍着文案后补」**（图与文案会各走各的，
+  且要到商店页才发现；后补文案等于整批重导）。
 - **不用 `simctl create` 裸建设备**（绕开 `init_simulator.sh` 就会重复建、堆满磁盘）。
 - **不按设备名查重**（按 `simType` + `runtime` 查重；按名字查重 = 每个项目一套设备）。
 - **不删同规格但名字不同的设备**（那是别的项目的，`--prune` 只清本档案精确同名与克隆体）。
@@ -316,9 +351,10 @@ bash scripts/publish_asc.sh --app-id "$APP_ID" --version "$VERSION" \
 | 文件 | 讲什么 |
 |---|---|
 | `scripts/check_environment.py` | 四态体检 |
+| `scripts/preflight_listing.py` | **截图前文案门**：文案或元数据位置缺失就 exit 1，不许开拍 |
 | `scripts/device_profile.sh` | 设备身份唯一出口（JSON → `DEV_*`） |
 | `scripts/init_simulator.sh` | 设备绑定：复用优先、落盘 UDID、`--prune` 清场 |
-| `scripts/duo_pose.sh` | 折叠姿态：摆 + 等画面 + 像素校验，非折叠静默跳过 |
+| `scripts/duo_pose.sh` | 折叠姿态：展开 → 读方向（竖置不转 / 横置只转一次）→ 等画面 → 像素校验 |
 | `scripts/verify_shots.py` | 抓图收货门（四判据） |
 | `scripts/inject_screenshots.py` | 注入四门 |
 | `scripts/stage_beautified.sh` | 导出树 → ASC 上传树 + 硬门 |

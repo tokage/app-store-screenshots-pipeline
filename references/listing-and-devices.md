@@ -33,6 +33,9 @@
   ],
 
   "sources": {
+    // 两份材料的「位置」——不是装饰，是门 0 的判据。值可以是路径或通配。
+    "slides": "docs/ASC_1.7.0_截图分镜与文案.md",
+    "releaseNotes": "asc-metadata/metadata/*/release_notes.txt",
     "locales": "App/Resources/Localizable.xcstrings",
     "bundleId": "fastlane/Fastfile",
     "features": "docs/PRD.md"
@@ -46,6 +49,8 @@
 
 - `sources` 不是装饰：每个字段都要能指回它被读出来的那个文件。用户问"这个语言区哪来的"时，
   答案必须是一个路径，不是"我推断的"。
+  其中 **`slides` 与 `releaseNotes` 是必填**——它们就是截图前文案门要的两份材料，
+  值可以是普通路径、带 `~` 的路径，或通配（`asc-metadata/metadata/*/release_notes.txt`）。
 - `locales` 一律从本地化资源派生（`.xcstrings` 的 `localizations`，或 pbxproj 的 `knownRegions`），
   **不要凭经验写 `en-US`**：`en-US` 是 ASC 码，工程内部码是 `en`，两者在这一步就要分清，
   混用到上传那步才会炸（见 `publish-asc.md`）。
@@ -60,6 +65,54 @@
   `per-locale-runbook.md` 的 C1）。尺寸、张数、md5 机器能判，构图和文案机器判不了 ——
   但"看哪几项"必须提前写下来，否则每一轮看的标准都不一样。
   写具体可判的现象（"照片铺满整宽、下半屏是文字卡"），不要写"看起来不错"。
+
+### 截图前的文案门（BLOCKING）
+
+**规矩只有一条：没有截图场景文案，不许启动抓图。**
+
+开拍前必须把两份材料的**位置**指清楚，缺任何一项就停下来问用户：
+
+| 材料 | 是什么 | 位置 | 判据 |
+|---|---|---|---|
+| 截图场景文案 | 每格拍哪个界面、图上写什么字、应该看到什么 | `listing.json` 的 `slides`（结构）+ `sources.slides`（分镜文档原文） | 每格 `slug` / `scene` / `title` / `caption` / `expect` 非空；`sources.slides` 指向真实文件 |
+| 最新版 ASC 元数据 | **要发布的那个版本**的 `release_notes`（whatsNew）/ `promotional_text` | `sources.releaseNotes` → `asc-metadata/metadata/<ASC 码>/`；推送物在 `canonical/version/<ver>/` | 每个语言区目录存在；目标版本 `canonical/version/<ver>/` 存在且非空 |
+
+```bash
+python3 scripts/preflight_listing.py \
+  --listing listing.json --metadata-root asc-metadata --version "$VERSION"
+```
+
+`exit 1` = 不放行。输出把阻塞项分成两段，因为处置方式不同：
+
+- **必须补**：能机械判定的写错（`slug` 重复或格式错、`index` 跳号、格数与
+  `screenshotSpec.countPerDevice` 不符）—— 改掉即可。
+- **必须问**：内容缺失（没有 `slides`、某格 `caption` 空、`sources` 某键没写或指向不存在的
+  文件、这版元数据还没稿）—— **只能由用户给定**，我不能替他猜。
+
+「最新版」指**要发布的那个 version**，不是随手一个 live 快照。新建版本**不继承**
+`whatsNew` 与 `promotionalText`，所以版本目录不存在本身就等于"这版文案还没稿"，
+必须问，不能默认沿用上一版。
+
+#### 缺了就问：固定三选一
+
+问的时候必须给出可执行的处置选项，不要空泛地问"文案在哪"：
+
+| 选项 | 我做什么 | 何时用 |
+|---|---|---|
+| **A 给路径** | 用户指出分镜文档 / 本版更新说明的路径 → 我按它填进 `listing.json` 与 `sources`，再跑一次门 | 文档已经存在，只是我没找到 |
+| **B 授权起草** | 我按 App 现状与上一版元数据写出草稿，**逐条**给用户确认，确认后才开拍 | 文档还没写，但版本要发 |
+| **C 沿用线上** | 先 `asc screenshots list` 拉线上既有套装，逐张反推分镜请用户确认；更新说明用 `asc metadata pull` 拉本版或上一版原文作基线 | 这轮只换设备档 / 只补区，场景不变 |
+
+#### 为什么必须是门，不是提醒
+
+1. **美化阶段每格都要显示文字** —— 没有文案就开拍，要么当场编（商店页出现无依据的文案），
+   要么拍完发现场景不对（整批白跑）。
+2. **文案决定构图意图** —— "照片铺满整宽、下半屏是文字卡"和"九宫格"是两种拍法。
+   先拍后写，场景可能一开始就选错。
+3. **版本作用域** —— 文案与截图都绑定在具体 version 上。推错版本不报错，只是商店页没变。
+
+⛔ 四不许：**自己编文案** / **留 `TODO` 占位开拍** / **说「先拍着文案后补」** /
+**用上一版文案却不声明版本**。
 
 ### 抓图前必须做的一步：对照线上现状
 
@@ -104,7 +157,7 @@ mkdir -p fastlane && cp resources/device-profiles.example.json fastlane/device-p
     "iphone-duo": {
       "name": "ASC-DUO", "simType": "…iPhone-Duo", "runtime": "…iOS-27-1",
       "udidFile": "fastlane/.simulator-udid-duo",
-      "ascType": "IPHONE_DUO", "pixels": ["2007x2853", "2853x2007"],
+      "ascType": "IPHONE_DUO", "pixels": ["2007x2853"],
       "editorDevice": "iphone-duo", "exportSize": "2007x2853",
       "shotsDir": "fastlane/screenshots-duo", "beautifiedDir": "fastlane/screenshots-beautified-duo",
       "seedDir": "~/asc-seeds/duo", "foldable": true

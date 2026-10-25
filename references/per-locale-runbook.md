@@ -25,6 +25,7 @@
 | `$CACHE` | `~/Library/Caches/tools.fastlane/screenshots` | fastlane snapshot 的固定缓存目录 |
 | `<SHOT_PREFIX>` | 抓图产物文件名前缀 | 文件名形如 `<前缀>-01-on-today.png`，与 `slides[].slug` 拼成完整名 |
 | `<SHOOT_LANE>` / `<SEED_LANE>` | 项目 Fastfile | 技能不替你定 lane 名 |
+| `$VERSION` | 本轮要发布的 ASC 版本号（如 `1.7.0`） | 文案门用它定位 `canonical/version/$VERSION/` |
 
 两个 lane 名、启动参数、种子库路径是项目自己的事；下面只规定**顺序**和**判据**。
 
@@ -34,6 +35,23 @@
 ---
 
 ## A 一次性准备：只做一遍，产物要归档
+
+### A0 过文案门：两份材料没落位就停
+
+```bash
+python3 scripts/preflight_listing.py --listing listing.json \
+  --metadata-root asc-metadata --version "$VERSION"
+```
+
+检查两样东西：**截图场景文案**（`slides` 每格 `slug/scene/title/caption/expect` 齐全，
+`sources.slides` 指向真实分镜文档）与**最新版 ASC 元数据**（`sources.releaseNotes` 指向
+各语言区更新说明，`canonical/version/$VERSION/` 存在）。
+
+**判据**：`exit 0`。`--skip-metadata` 得到的通过必须记成「未验证」，不许写成通过。
+
+**不合格的含义**：`exit 1` —— 此时**一步都不许往下走**，尤其不许"先抓图，文案后补"。
+输出里「必须问」的那些只能由用户答复，按三选一（给路径 / 授权起草 / 沿用线上）问完再动手。
+契约与询问模板见 `listing-and-devices.md` 的「截图前的文案门」。
 
 ### A1 样片进相册，日期必须"落在当天"
 
@@ -181,19 +199,34 @@ ls "$CACHE"/*.png 2>/dev/null | wc -l     # 必须是 0
 
 ### B6 折叠设备摆姿态（非折叠设备跳过）
 
+目标姿态固定为**内屏 + 竖置**。脚本内部是「展开 → 读方向 → 横置才转一次 → 校验 → 探针图比像素」，
+**竖置时不发任何 rotate**：
+
 ```bash
-bash scripts/duo_pose.sh <profile>     # 内部：open → 等 → rotate → 再等 → 校验 → 探针图比像素
+bash scripts/duo_pose.sh <profile>
 ```
+
+手工做时同理，顺序不能省：
+
+```bash
+duoctl open; sleep "$POSE_SETTLE"     # 已在内屏就别再 open
+duoctl state                           # 看 activeScreen + orientation
+#   竖置 → 直接进 B7，不要再转
+#   横置 → duoctl rotate portrait 只转这一次
+```
+
+**⛔ 不要连转**：转过一次仍不竖就别再转第二下 —— 第二下会把刚转好的画面转回去，
+而 `duoctl` 每次都返回成功，看起来像"姿态摆不上"。此时先 `shutdown` 再重来。
 
 **判据**：`exit 0`。两点要说清：
 
 - **非折叠档案静默跳过**，一个字节都不打印 —— 所以它可以无条件调用，判据就是返回 0 本身，
   不要等它输出。
-- 折叠档案会额外打印探针尺寸，必须落在 `$PX` 集合里（它内部已 `sips` 比过，
-  打印出来是为让你能贴进 C2 的汇总）。
+- 折叠档案会打印方向处理结果（`已竖置不转屏` / `转竖一次`）与探针尺寸，尺寸必须落在
+  `$PX` 集合里（它内部已 `sips` 比过，打印出来是为让你能贴进 C2 的汇总）。
 
-**不合格的含义**：抓到外屏 1398×2034。`duoctl state` 报 `inner + portrait` 而画面还在
-旧姿态是常态 —— 判定必须以**像素**为准。
+**不合格的含义**：抓到外屏 1398×2034，或抓到内屏横置。`duoctl state` 报 `inner + portrait`
+而画面还在旧姿态是常态 —— 判定必须以**像素**为准。
 
 ### B7 探针图确认尺寸，不符不许继续
 
