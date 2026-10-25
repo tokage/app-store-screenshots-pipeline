@@ -93,7 +93,7 @@ bash scripts/init_simulator.sh <profile> --prune   # 清掉本档案名下多余
 两边对不上要等上传完在商店页上才发现。
 
 > **逐步清单**：[references/per-locale-runbook.md](references/per-locale-runbook.md)
-> —— 一次性准备 4 步、每区循环 13 步、收尾 3 步，**每步一个判据**。
+> —— 一次性准备 4 步、每区循环 14 步、收尾 3 步，**每步一个判据**。
 > 骨架与约束对所有项目一样，差异只在几个占位符（bundle id / lane 名 / 目标尺寸）。
 > **不许跳步**：判据不过就停在原地，跳过的步必须记成"未验证"，不许写成"通过"。
 > 下面的 1–5 是**决策与门**，runbook 是**手怎么动**，两者不重复。
