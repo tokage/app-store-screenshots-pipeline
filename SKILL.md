@@ -1,7 +1,7 @@
 ---
 name: app-store-screenshots-pipeline
 description: End-to-end App Store screenshot and listing pipeline for iOS projects. Reads the listing from the project's own docs, captures frameless screenshots with fastlane across every locale and device (foldables included), gates the output by count, size, mtime and cross-locale pixels, injects them into the bundled Next.js beautify editor, proves the running editor in a real browser, exports, stages the upload tree, then pushes screenshots and metadata to App Store Connect and verifies by read-back. Absorbs the retired ios-fastlane-screenshots skill. 触发：跑截图流水线、给这个 App 出商店图、准备 App Store 截图、配 fastlane 多语言多设备截图、snapshot 抓图加框、更新商店页文案与更新说明。
-version: 2.0.1
+version: 2.1.0
 agent_created: true
 ---
 
@@ -91,6 +91,12 @@ bash scripts/init_simulator.sh <profile> --prune   # 清掉本档案名下多余
 
 **先定拍什么、先写文案，再按快门。** 顺序反了就是「图按 slug 走、文案按 index 走」，
 两边对不上要等上传完在商店页上才发现。
+
+> **逐步清单**：[references/per-locale-runbook.md](references/per-locale-runbook.md)
+> —— 一次性准备 4 步、每区循环 13 步、收尾 3 步，**每步一个判据**。
+> 骨架与约束对所有项目一样，差异只在几个占位符（bundle id / lane 名 / 目标尺寸）。
+> **不许跳步**：判据不过就停在原地，跳过的步必须记成"未验证"，不许写成"通过"。
+> 下面的 1–5 是**决策与门**，runbook 是**手怎么动**，两者不重复。
 
 1. **对照线上现状**，看现在是什么，再决定这轮改哪儿：
 
@@ -299,6 +305,7 @@ bash scripts/publish_asc.sh --app-id "$APP_ID" --version "$VERSION" \
 - 不在抓图循环里用 `set -e` 逐区跑。
 - 不拿屏幕宽度当折叠姿态的判据。
 - 不把"跳过的门"写成"通过"。
+- **不许跳 runbook 的步**（每步的判据是停下来的理由，不是参考）。
 - **不在没定 `slides` 文案的情况下开拍**（图与文案会各走各的）。
 - **不用 `simctl create` 裸建设备**（绕开 `init_simulator.sh` 就会重复建、堆满磁盘）。
 - **不按设备名查重**（按 `simType` + `runtime` 查重；按名字查重 = 每个项目一套设备）。
@@ -320,8 +327,10 @@ bash scripts/publish_asc.sh --app-id "$APP_ID" --version "$VERSION" \
 | `resources/device-profiles.example.json` | 设备档案样例，拷到项目里改值（`name` 只是标签，改不改前缀都不影响查重） |
 | `resources/template/app-store-screenshots/` | 美化工程模板（Next.js + 设备机身 + 版式） |
 
-references 里按问题域分，遇到具体问题再翻，不要顺序通读：
+references 里按问题域分，遇到具体问题再翻，不要顺序通读。
+**只有一份要顺序照做，其余都是查**：
 
+- **逐步清单（顺序照做）**：[per-locale-runbook.md](references/per-locale-runbook.md)
 - 契约、设备与设备绑定：[listing-and-devices.md](references/listing-and-devices.md)
 - 抓图：[snapfile-fastfile.md](references/snapfile-fastfile.md) ·
   [multilocale-batch.md](references/multilocale-batch.md) ·

@@ -24,9 +24,12 @@
   "screenshotSpec": { "countPerDevice": 6, "perLocale": true },
 
   // 截图场景清单：拍什么、每格配什么文案。抓图前就必须定稿。
+  // expect 是「这一格应该长什么样」的内容判据，收尾时逐格核对（尺寸对了不等于内容对了）。
   "slides": [
-    { "index": 1, "slug": "01-on-today",  "scene": "首页-当天",   "title": "…", "caption": "…" },
-    { "index": 2, "slug": "02-journey",   "scene": "旅程-地图",   "title": "…", "caption": "…" }
+    { "index": 1, "slug": "01-on-today",  "scene": "首页-当天",   "title": "…", "caption": "…",
+      "expect": "有照片，且能看到年份分组" },
+    { "index": 2, "slug": "02-journey",   "scene": "旅程-地图",   "title": "…", "caption": "…",
+      "expect": "地图连线可见，站点编号从 1 开始" }
   ],
 
   "sources": {
@@ -53,6 +56,10 @@
 - `slides[].title` / `caption` 是美化稿上真正显示的文案，**不是内部说明**。
   这一层必须在抓图前定稿：图按 slug 走、文案按 index 走，两边不一致时，
   直到上传完在商店页上才会被发现。
+- `slides[].expect` 是**内容判据**：这一格应该看到什么。收尾时逐格核对（见
+  `per-locale-runbook.md` 的 C1）。尺寸、张数、md5 机器能判，构图和文案机器判不了 ——
+  但"看哪几项"必须提前写下来，否则每一轮看的标准都不一样。
+  写具体可判的现象（"照片铺满整宽、下半屏是文字卡"），不要写"看起来不错"。
 
 ### 抓图前必须做的一步：对照线上现状
 
