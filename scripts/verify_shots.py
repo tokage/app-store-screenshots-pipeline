@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
@@ -106,7 +107,8 @@ def main() -> int:
     ap.add_argument("--pattern", default="*.png", help="文件名通配符，默认 *.png")
     ap.add_argument("--expect-count", type=int, required=True, help="每区应有张数")
     ap.add_argument("--expect-size", required=True, help="允许的像素，`WxH`，多个用逗号分隔")
-    ap.add_argument("--locales", default="", help="只核这些区，逗号分隔；默认核 root 下全部子目录")
+    ap.add_argument("--locales", default="",
+                    help="必填：本区语言目录名，逗号或空格分隔（不接受「默认核全部子目录」，否则整区缺失会漏检）")
     ap.add_argument("--since", default="", help="要求晚于这个时间（ISO8601，本地时区）；判旧文件")
     ap.add_argument("--allow-same-across-locales", action="store_true",
                     help="允许同一格跨区 md5 相同（只有确定不需要本地化时用）")
@@ -140,22 +142,37 @@ def main() -> int:
             print(f"✗ --since 无法解析: {args.since}", file=sys.stderr)
             return 2
 
-    if args.locales:
-        locales = [x.strip() for x in args.locales.split(",") if x.strip()]
-    else:
-        locales = sorted(p.name for p in root.iterdir() if p.is_dir())
-    if not locales:
-        print(f"✗ {root} 下没有语言区目录", file=sys.stderr)
+    if not args.locales.strip():
+        print("✗ 必须用 --locales 明确列出本轮语言区（逗号或空格分隔）；"
+              "不传就只核「存在的目录」，整区缺失会被静默漏掉。", file=sys.stderr)
+        return 2
+    locales = [x for x in re.split(r"[,\s]+", args.locales.strip()) if x]
+    if len(locales) != len(set(locales)):
+        print(f"✗ --locales 有重复：{locales}", file=sys.stderr)
         return 2
 
+    subdirs = [p for p in root.iterdir() if p.is_dir()]
+    single_mode = (len(locales) == 1
+                   and not any(p.name == locales[0] for p in subdirs)
+                   and any(root.glob(args.pattern)))
+    if single_mode:
+        locale_dirs = {locales[0]: root}
+    else:
+        locale_dirs = {loc: root / loc for loc in locales}
+
+    warnings: list[str] = []
+    if not single_mode:
+        extras = sorted(p.name for p in subdirs if p.name not in locales)
+        for extra in extras:
+            warnings.append(f"root 下还有未列入 --locales 的目录：{extra}")
     failures: list[str] = []
     rows: list[tuple[str, str, str, str]] = []
     digests: dict[str, dict[str, str]] = {}  # slide_key -> locale -> md5
 
     for loc in locales:
-        loc_dir = root / loc
+        loc_dir = locale_dirs[loc]
         if not loc_dir.is_dir():
-            failures.append(f"{loc}: 语言区目录不存在")
+            failures.append(f"{loc}: 语言区目录不存在（{loc_dir}）")
             rows.append((loc, "✗", "—", "目录缺失"))
             continue
         files = sorted(loc_dir.glob(args.pattern))
@@ -199,6 +216,8 @@ def main() -> int:
         import json
         print(json.dumps({
             "root": str(root),
+            "singleLocaleMode": single_mode,
+            "warnings": warnings,
             "expectCount": args.expect_count,
             "expectSize": sorted(f"{w}x{h}" for w, h in allowed),
             "rows": [{"locale": r[0], "ok": r[1] == "✓", "count": r[2], "note": r[3]} for r in rows],
@@ -208,7 +227,10 @@ def main() -> int:
         }, ensure_ascii=False, indent=2))
         return 0 if not failures else 1
 
-    print(f"root={root}  每区={args.expect_count} 张  允许尺寸={sorted(f'{w}x{h}' for w, h in allowed)}")
+    print(f"root={root}  每区={args.expect_count} 张  允许尺寸={sorted(f'{w}x{h}' for w, h in allowed)}"
+          + ("  （单区模式）" if single_mode else ""))
+    for warning in warnings:
+        print(f"  · {warning}")
     for loc, ok, count, note in rows:
         print(f"  {ok} {loc:8s} {count:>6s}  {note}")
     if failures:

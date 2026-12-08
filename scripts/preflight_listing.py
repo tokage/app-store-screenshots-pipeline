@@ -43,6 +43,10 @@ ASC_LOCALE = {
     "es": "es-ES",
     "fr": "fr-FR",
     "pt": "pt-BR",
+    "zh": "zh-Hans",
+    "ja-JP": "ja",
+    "ko-KR": "ko",
+    "en-US": "en-US",
 }
 
 SLIDE_FIELDS = [
@@ -186,6 +190,33 @@ def check_metadata(listing, base, root_arg, version, issues, notes):
             "元数据根不存在：%s。先确认这份 App 的 ASC 元数据放在哪 —— "
             "若还没建立，要用 `asc metadata pull` 从线上拉一份基线，"
             "否则不知道上一版写了什么，也没法判断这版该改什么。" % root))
+        return
+
+    # asc CLI 原生布局：<root>/version/<ver>/<locale>.json + <root>/app-info/
+    is_asc_native = (os.path.isdir(os.path.join(root, "version"))
+                     or os.path.isdir(os.path.join(root, "app-info")))
+    if is_asc_native:
+        mapped = [asc_code(l) for l in (listing.get("locales") or [])]
+        if version:
+            vdir = os.path.join(root, "version", version)
+            if not os.path.isdir(vdir):
+                issues.append(Issue(
+                    "must-ask", "version/" + version,
+                    "目标版本 %s 在 %s/version 下没有目录；新建版本不继承 whatsNew 与 "
+                    "promotionalText，必须先确认这版文案有没有稿、在哪。" % (version, root)))
+                return
+            files = [f[:-5] for f in os.listdir(vdir) if f.endswith(".json")]
+            missing = [c for c in mapped if c not in files]
+            if missing:
+                issues.append(Issue(
+                    "must-ask", "version/%s" % version,
+                    "这些 ASC 语言区还没有本版文案：%s（已有：%s）"
+                    % (", ".join(missing), ", ".join(sorted(files)) or "无")))
+            else:
+                notes.append("version/%s：%d 个 ASC 语言区（asc-native 布局）"
+                             % (version, len(files)))
+        else:
+            notes.append("⚠ 未指定 --version：只检查了 asc-native 元数据根存在，未校验版本稿")
         return
 
     # 每个语言区是否已有更新说明稿（目录名是 ASC 码）

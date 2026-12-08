@@ -85,8 +85,12 @@ def main() -> int:
     ap.add_argument("--scaffold", required=True, help="美化工程目录（含 app-store-screenshots.json）")
     ap.add_argument("--src", required=True, help="抓图根目录，下面按 <locale>/ 分")
     ap.add_argument("--device", default="iphone", help="工程里的 device 键")
-    ap.add_argument("--slugs", required=True, help="逗号分隔，与幻灯片顺序一一对应")
-    ap.add_argument("--src-pattern", default="{slug}.png", help="源文件名模板，可用 {slug} {locale}")
+    ap.add_argument("--slugs", default="", help="逗号分隔；给了 --listing 时可省略（从 slides 派生）")
+    ap.add_argument("--listing", default="", help="listing.json；提供 slides[].source 与 slug 顺序")
+    ap.add_argument("--src-locale-map", default="",
+                    help="抓图目录语言码映射，如 en=en-US,ja=ja-JP,zh=zh-Hans")
+    ap.add_argument("--src-pattern", default="{slug}.png",
+                    help="源文件名模板，可用 {slug} {source} {locale}")
     ap.add_argument("--locales", default="", help="逗号分隔；默认取工程配置的 locales")
     ap.add_argument("--expect-size", default="", help="源图必须是的像素，`WxH`")
     ap.add_argument("--force", action="store_true", help="允许覆盖已存在且像素不同的目标文件")
@@ -100,7 +104,23 @@ def main() -> int:
         return 2
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
 
+    listing_slides = []
+    if args.listing:
+        listing_path = Path(args.listing).expanduser()
+        if not listing_path.is_file():
+            print(f"✗ 找不到 listing：{listing_path}", file=sys.stderr)
+            return 2
+        listing_slides = json.loads(listing_path.read_text(encoding="utf-8")).get("slides") or []
     slugs = [s.strip() for s in args.slugs.split(",") if s.strip()]
+    if not slugs and listing_slides:
+        slugs = [str(s.get("slug") or "").strip() for s in listing_slides if isinstance(s, dict)]
+    if not slugs:
+        print("✗ 没有 slug：给 --slugs，或给 --listing（从 slides[].slug 派生）", file=sys.stderr)
+        return 2
+    if listing_slides and len(listing_slides) != len(slugs):
+        print(f"✗ listing slides={len(listing_slides)} ≠ slug={len(slugs)}", file=sys.stderr)
+        return 2
+    source_names = [str(s.get("source") or "").strip() for s in listing_slides]
     slides = cfg.get("slidesByDevice", {}).get(args.device, [])
     if not slides:
         print(f"✗ 配置里没有 {args.device} 的幻灯片", file=sys.stderr)
@@ -129,26 +149,51 @@ def main() -> int:
     else:
         print("! 未给 --expect-size：少了「抓错设备」这道门，建议补上", file=sys.stderr)
 
+    src_locale_map = {}
+    for pair in (args.src_locale_map or "").split(","):
+        if "=" in pair:
+            key, value = pair.split("=", 1)
+            if key.strip() and value.strip():
+                src_locale_map[key.strip()] = value.strip()
+
     src_root = Path(args.src).expanduser()
     platform = platform_of(args.device)
     failures: list[str] = []
     rows: list[str] = []
     observed: dict[str, set[tuple[int, int]]] = {}   # slide index -> 各语言区出现的尺寸
 
+    # 有些 slide 是 no-device / 纯文字版式，screenshot 为空：这种格不需要注入图片，
+    # 不能因此判失败（否则每次都要为「没有图的格子」造一张图）。
+    image_slides = []
+    for idx, (slide, slug) in enumerate(zip(slides, slugs)):
+        tpl = slide.get("screenshot", "")
+        if isinstance(tpl, dict):
+            tpl = next((v for v in tpl.values() if v), "")
+        if not tpl:
+            continue
+        if "{locale}" not in tpl:
+            failures.append(f"第 {idx + 1} 格的 screenshot 没有 {{locale}} 占位")
+            continue
+        image_slides.append((idx, slide, slug, tpl))
+    if not image_slides:
+        print("✗ 没有任何一格需要注入图片（全部 screenshot 为空）", file=sys.stderr)
+        return 2
+    if failures:
+        for item in failures:
+            print("  - " + item, file=sys.stderr)
+        return 2
+
     for loc in locales:
         copied = skipped = 0
-        for idx, (slide, slug) in enumerate(zip(slides, slugs)):
-            tpl = slide.get("screenshot", "")
-            # screenshot 可能是多语言对象（{en: "..."}），取任一非空值当路径模板
-            if isinstance(tpl, dict):
-                tpl = next((v for v in tpl.values() if v), "")
-            if "{locale}" not in (tpl or ""):
-                failures.append(f"{loc}: 第 {idx + 1} 格的 screenshot 没有 {{locale}} 占位")
-                continue
+        src_loc = src_locale_map.get(loc, loc)
+        for idx, slide, slug, tpl in image_slides:
             rel = tpl.replace("{locale}", loc).lstrip("/")
             dest = scaffold / "public" / rel
-            name = args.src_pattern.replace("{slug}", slug).replace("{locale}", loc)
-            src = src_root / loc / name
+            source = source_names[idx] if idx < len(source_names) else ""
+            name = (args.src_pattern.replace("{slug}", slug)
+                    .replace("{source}", source or slug)
+                    .replace("{locale}", loc))
+            src = src_root / src_loc / name
             if not src.is_file():
                 failures.append(f"{loc}: 缺源文件 {src}")
                 continue
@@ -174,14 +219,17 @@ def main() -> int:
                 shutil.copy2(src, dest)
             copied += 1
 
+        expected = len(image_slides)
         ok = copied + skipped
-        rows.append(f"  {'✓' if ok == len(slugs) else '✗'} {loc:8s} 拷{copied} 跳过{skipped} / {len(slugs)}")
+        rows.append(f"  {'✓' if ok == expected else '✗'} {loc:8s} 拷{copied} 跳过{skipped} / {expected}（{len(slugs) - expected} 格无图）")
 
     mixed = {k: v for k, v in observed.items() if len(v) > 1}
     for k, sizes in mixed.items():
         failures.append(f"第 {int(k) + 1} 格跨区尺寸不一致：{sorted(f'{w}×{h}' for w, h in sizes)}")
 
-    print(f"device={args.device}  platform={platform}  slides={len(slugs)}  locales={len(locales)}"
+    if src_locale_map:
+        print("src-locale-map: " + ", ".join("%s→%s" % (k, v) for k, v in sorted(src_locale_map.items())))
+    print(f"device={args.device}  platform={platform}  slides={len(slugs)}（需注入 {len(image_slides)}）  locales={len(locales)}"
           + ("  (dry-run，未写入)" if args.dry_run else ""))
     print("\n".join(rows))
     if failures:

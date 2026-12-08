@@ -77,9 +77,21 @@ PY
 # ---------- 2. 生成计划（只看不写） ----------
 echo "▶ 生成计划"
 rm -rf "$REVIEW_DIR"
+PLAN_LOG="$(mktemp)"
 asc metadata plan --app "$APP_ID" --version "$VERSION" --dir "$DIR" \
   --if-exists update --review-dir "$REVIEW_DIR" \
-  --output table 2>&1 | tail -40
+  --output table >"$PLAN_LOG" 2>&1
+PLAN_RC=$?
+tail -40 "$PLAN_LOG"
+if [[ $PLAN_RC -ne 0 ]]; then
+  echo "✗ asc metadata plan 失败（rc=$PLAN_RC）—— 不进入审批" >&2
+  exit 1
+fi
+if [[ ! -f "$REVIEW_DIR/plan.json" ]]; then
+  echo "✗ plan 命令成功但没有生成 $REVIEW_DIR/plan.json —— 拒绝继续" >&2
+  exit 1
+fi
+rm -f "$PLAN_LOG"
 
 python3 - "$REVIEW_DIR/plan.json" <<'PY'
 import json, sys
@@ -113,7 +125,7 @@ asc metadata apply --app "$APP_ID" --version "$VERSION" --dir "$DIR" \
   --if-exists update --review-dir "$REVIEW_DIR" --confirm >"$APPLY_LOG" 2>&1
 APPLY_RC=$?
 if [[ $APPLY_RC -ne 0 ]]; then
-  if head -1 "$APPLY_LOG" | grep -q "plan drifted"; then
+  if grep -q "approved metadata plan drifted" "$APPLY_LOG"; then
     echo "  · apply 报 plan drifted —— 已知误报（drift 校验跑在写入之后），不重跑，直接回读判定"
   else
     echo "✗ apply 真的失败了：" >&2

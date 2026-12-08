@@ -65,8 +65,46 @@ UDID_FILE="${DEV_UDID_FILE:-}"
 [[ -n "$UDID_FILE" && -f "$UDID_FILE" ]] || { echo "✗ 缺 UDID 文件: ${UDID_FILE:-未配置 udidFile}" >&2; exit 2; }
 export DUOCTL_UDID="$(cat "$UDID_FILE")"
 
-# 转完到画面稳定之间的等待。物理上是一段系统级转场动画，给不足就会读到过渡帧。
+# ── 单入口：同一台设备同一时刻只允许一个姿态进程 ─────────────────────
+# 多个入口（init / guard / 手动 / 合同命令）即使都被调用，也只有拿到锁的那个会发 rotate；
+# 后来者拿到锁后会重新检查目标姿态，已达标就不转。
+POSE_LOCK="${TMPDIR:-/tmp}/duo-pose-${DUOCTL_UDID}.lock"
+POSE_TS="${TMPDIR:-/tmp}/duo-pose-${DUOCTL_UDID}.last-rotate"
+LOCK_WAIT="${POSE_LOCK_WAIT:-60}"
+_pose_has_lock=0
+release_pose_lock() {
+  if [[ "$_pose_has_lock" == "1" ]]; then rm -rf "$POSE_LOCK"; _pose_has_lock=0; fi
+}
+acquire_pose_lock() {
+  local waited=0 pid
+  while ! mkdir "$POSE_LOCK" 2>/dev/null; do
+    if [[ -f "$POSE_LOCK/pid" ]]; then
+      pid="$(cat "$POSE_LOCK/pid" 2>/dev/null || true)"
+      if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+        rm -rf "$POSE_LOCK"; continue
+      fi
+    fi
+    if (( waited >= LOCK_WAIT )); then
+      echo "✗ 另一个姿态进程仍持有锁（${POSE_LOCK}）；本次不重复转屏" >&2
+      return 1
+    fi
+    sleep 1; waited=$((waited + 1))
+  done
+  echo $$ > "$POSE_LOCK/pid"
+  _pose_has_lock=1
+  trap 'release_pose_lock' EXIT
+  return 0
+}
+
+# 姿态是独占操作：拿不到锁就说明另一个入口正在摆，不要重复发 rotate。
+acquire_pose_lock || exit 1
+
+# 展开/启动的固定等待；转屏不用固定 sleep，改为「轮询到姿态稳定」。
 SETTLE="${POSE_SETTLE:-4}"
+POLL="${POSE_POLL:-0.5}"
+ROTATE_TIMEOUT="${POSE_ROTATE_TIMEOUT:-12}"
+MAX_ROTATE="${POSE_MAX_ROTATE:-1}"   # 默认只转一次；失败就停，不自动重试
+ROTATE_MIN_INTERVAL="${POSE_ROTATE_MIN_INTERVAL:-10}"  # 两次 rotate 之间至少 10s
 
 if ! command -v duoctl >/dev/null 2>&1; then
   echo "✗ 缺 duoctl（折叠姿态唯一可脚本化的出口）" >&2
@@ -78,6 +116,47 @@ fi
 # duoctl state 的 JSON 很小，直接用字段名判，不引入 jq / python 依赖。
 pose_field() {
   duoctl state 2>/dev/null | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",]*\)\"\{0,1\}.*/\1/p" | head -1
+}
+
+# 截图像素：判断「画面真的转过去了」，而不只是 state 先变了。
+shot_px() {
+  local out="${TMPDIR:-/tmp}/duo-wait-$$.png" px
+  duoctl screenshot "$out" >/dev/null 2>&1 || { rm -f "$out"; return 1; }
+  px="$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null \
+         | awk '/pixelWidth/{w=$2}/pixelHeight/{h=$2}END{print w"x"h}')"
+  rm -f "$out"
+  [[ "$px" =~ ^[0-9]+x[0-9]+$ ]] && echo "$px"
+}
+
+# 发送 rotate 后，**等姿态真的转到位**再判定/发下一次：
+#   - orientation 必须已经离开旧值；
+#   - 像素方向必须与 orientation 一致（portrait 则宽<高）；
+#   - 连续两次读数一致才算稳定（避免过渡帧）。
+# 超时没稳定就返回 1，调用方**不得**再发 rotate。
+wait_rotate_settled() {
+  local old="$1" i=0 max cur px w h prev="" stable=0
+  max="$(awk -v t="$ROTATE_TIMEOUT" -v p="$POLL" 'BEGIN{printf "%d", t/p + 1}')"
+  echo "  · 等待转屏稳定（旧值 ${old:-?}，最多 ${ROTATE_TIMEOUT}s）" >&2
+  while (( i < max )); do
+    sleep "$POLL"
+    cur="$(pose_field orientation)"
+    px="$(shot_px || true)"
+    if [[ -n "$cur" && "$cur" != "$old" && -n "$px" ]]; then
+      w="${px%%x*}"; h="${px##*x}"
+      local ok=0
+      if [[ "$cur" == *portrait* ]]; then
+        [[ "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]] && (( w < h )) && ok=1
+      else
+        [[ "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]] && (( w > h )) && ok=1
+      fi
+      if (( ok )); then
+        if [[ "$cur" == "$prev" ]]; then stable=$((stable + 1)); else prev="$cur"; stable=1; fi
+        if (( stable >= 2 )); then echo "$cur"; return 0; fi
+      fi
+    fi
+    i=$((i + 1))
+  done
+  return 1
 }
 
 verify() {
@@ -113,24 +192,70 @@ if ! ensure_inner; then
 fi
 
 # ---------------------------------------------------------------- 2. 方向
-# ⛔ 竖置直接用，一次都不转；横置只转一次。转完不再转 —— 转不过去是别的原因
-# （铰链角度、App 不支持该方向），再转只会把画面转回去。
-ORIENT="$(pose_field orientation)"
+# 内屏只有两个 UI 姿态：竖屏 rot0 与横屏（内屏常报 rot270/landscape-flipped）。
+# Device Hub 手动旋转也只有这两站，没有中间态。因此非竖置时只做**一次**绝对方向设置，
+# 不遍历、不连转。物理方向与内屏 UI 差 90°：竖屏 = devicectl 的 landscapeLeft（实测）。
+TARGET_GUEST_ORIENTATION="${DEV_INNER_PORTRAIT_GUEST_ORIENTATION:-}"
 ROTATED=0
+
+guest_helper_path() {
+  local h
+  h="$(ls -t "${XDG_CACHE_HOME:-$HOME/.cache}"/duoctl/duoctl-helper-* 2>/dev/null | head -1)"
+  [[ -n "$h" && -x "$h" ]] && echo "$h"
+}
+
+set_inner_portrait_orientation() {
+  local target="$1" now last wait helper
+  if [[ -z "$target" ]]; then
+    echo "✗ 档案缺 innerPortraitGuestOrientation（内屏竖屏对应的 guest helper 方向）" >&2
+    return 1
+  fi
+  helper="$(guest_helper_path)" || {
+    echo "✗ 找不到 duoctl guest helper（~/.cache/duoctl/duoctl-helper-*）" >&2
+    echo "  先跑一次 duoctl open（会触发 helper 构建）再重试。" >&2
+    return 1
+  }
+  now="$(date +%s)"
+  last="$(cat "$POSE_TS" 2>/dev/null || echo 0)"
+  wait=$(( ROTATE_MIN_INTERVAL - (now - last) ))
+  if (( wait > 0 )); then
+    echo "  · 距上次方向操作不足 ${ROTATE_MIN_INTERVAL}s，等待 ${wait}s" >&2
+    sleep "$wait"
+  fi
+  echo ">> 用 guest helper 发送单次 orientation=${target}（Device Hub 同源；不调用 duoctl rotate）"
+  if ! xcrun simctl spawn "$DUOCTL_UDID" "$helper" orientation "$target" >/dev/null 2>&1; then
+    echo "✗ guest helper 方向事件失败（${target}）" >&2
+    return 1
+  fi
+  date +%s > "$POSE_TS"
+  echo "  · 已发出，等待 ${ROTATE_MIN_INTERVAL}s 后读回姿态" >&2
+  sleep "$ROTATE_MIN_INTERVAL"
+  return 0
+}
+
+ORIENT="$(pose_field orientation)"
 if [[ "$ORIENT" == "portrait" ]]; then
-  echo ">> 内屏已是竖置，不转屏"
+  echo ">> 内屏已是竖置，不操作方向"
 else
-  echo ">> 内屏当前 ${ORIENT:-未知}，转竖一次（只此一次）"
-  duoctl rotate portrait >/dev/null 2>&1
+  echo ">> 内屏当前 ${ORIENT:-未知}（横屏），只做一次方向设置"
+  if ! set_inner_portrait_orientation "$TARGET_GUEST_ORIENTATION"; then
+    exit 1
+  fi
   ROTATED=1
-  sleep "$SETTLE"          # rotate 只把事件发出去，画面还在转
+  if ! NEW_ORIENT="$(wait_rotate_settled "$ORIENT")"; then
+    echo "✗ [${DEV_PROFILE:-?}] 方向设置已发出，但 ${ROTATE_TIMEOUT}s 内姿态未稳定。" >&2
+    echo "  不再发下一次；停止并人工检查。" >&2
+    duoctl state >&2
+    exit 1
+  fi
+  echo "  ✓ 姿态已稳定：${NEW_ORIENT}"
 fi
 
 if ! verify; then
   echo "✗ [${DEV_PROFILE:-?}] 姿态未到位，抓图会得到错误尺寸。" >&2
   if (( ROTATED )); then
-    echo "  已转过一次，**不再连转**：连转会把画面转回去，而且 duoctl 每次都返回成功。" >&2
-    echo "  处置：先 shutdown 该设备再重跑本脚本；仍不行就人工在 Device Hub 看铰链角度。" >&2
+    echo "  已转 ${ROTATED}/${MAX_ROTATE} 次仍未竖置：停止，不自动重试；先人工检查/重置设备。" >&2
+    echo "  不要已在竖置时继续转（第二下会把画面转回去）。" >&2
   else
     echo "  本来就是竖置却校验不过，说明不是方向问题（多半还在展开转场里）。" >&2
     echo "  处置：shutdown 该设备后重跑本脚本。" >&2

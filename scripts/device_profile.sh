@@ -16,7 +16,14 @@
 
 set -uo pipefail
 
-PROFILES="${DEVICE_PROFILES:-fastlane/device-profiles.json}"
+PROFILES="${DEVICE_PROFILES:-}"
+if [[ -z "$PROFILES" ]]; then
+  PROFILES="fastlane/device-profiles.json"
+  # v2 工作区：设备档案默认在 asc-workspace/ 下
+  if [[ ! -f "$PROFILES" && -f "asc-workspace/device-profiles.json" ]]; then
+    PROFILES="asc-workspace/device-profiles.json"
+  fi
+fi
 CMD=""; KEY=""; NAME=""
 
 while [[ $# -gt 0 ]]; do
@@ -25,7 +32,10 @@ while [[ $# -gt 0 ]]; do
     --profiles=*) PROFILES="${1#*=}"; shift ;;
     --list)       CMD="list"; shift ;;
     --get)        CMD="get"; KEY="${2:?}"; shift 2 ;;
-    --export)     CMD="export"; NAME="${2:?}"; shift 2 ;;
+    --export)
+      CMD="export"
+      if [[ $# -ge 2 && "${2:0:1}" != "-" ]]; then NAME="$2"; shift 2; else shift; fi
+      ;;
     -h|--help)    sed -n '2,20p' "$0"; exit 0 ;;
     -*)           echo "未知参数: $1" >&2; exit 2 ;;
     *)            if [[ "$CMD" == "get" && -z "$NAME" ]]; then NAME="$1"; else echo "多余参数: $1" >&2; exit 2; fi; shift ;;

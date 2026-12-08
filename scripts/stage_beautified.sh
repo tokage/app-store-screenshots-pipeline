@@ -103,9 +103,28 @@ SIZE_PATH="$(find_size_dir "$ROOT")"
 echo "▶ 源尺寸目录: $SIZE_PATH"
 
 # ---------- 语言码映射 ----------
-DEF_MAP="en=en-US,de=de-DE,es=es-ES,fr=fr-FR,ja=ja,ko=ko,pt=pt-BR,zh-Hans=zh-Hans,zh-Hant=zh-Hant"
-LOCALE_MAP="${LOCALE_MAP:-$DEF_MAP}"
+if [[ -z "$LOCALE_MAP" ]]; then
+  # 从导出树目录名反推 ASC 映射（不写死 9 语）；未知码就停，不猜
+  _auto=""
+  shopt -s nullglob
+  for _d in "$SIZE_PATH"/*/; do
+    _from="$(basename "$_d")"
+    case "$_from" in
+      en|en-US) _to="en-US" ;;
+      de) _to="de-DE" ;; es) _to="es-ES" ;; fr) _to="fr-FR" ;;
+      ja|ja-JP) _to="ja" ;; ko|ko-KR) _to="ko" ;; pt|pt-BR) _to="pt-BR" ;;
+      zh|zh-Hans) _to="zh-Hans" ;; zh-Hant) _to="zh-Hant" ;;
+      es-MX) _to="es-MX" ;; it) _to="it" ;; nl) _to="nl-NL" ;;
+      *) echo "✗ 导出树语言目录 $_from 没有已知 ASC 映射；请用 --locale-map 显式给出" >&2; exit 2 ;;
+    esac
+    _auto="${_auto:+$_auto,}${_from}=${_to}"
+  done
+  shopt -u nullglob
+  [[ -n "$_auto" ]] || { echo "✗ 导出树里没有语言目录" >&2; exit 2; }
+  LOCALE_MAP="$_auto"
+fi
 IFS=',' read -r -a PAIRS <<< "$LOCALE_MAP"
+echo "▶ 语言映射: $LOCALE_MAP"
 EXPECTED=$(( ${#PAIRS[@]} * PER_LOCALE ))
 
 # 旧产物不删只移走：安全守卫对单轮批量删除会硬拦，而 mv 整个目录是重命名，不会触发。
