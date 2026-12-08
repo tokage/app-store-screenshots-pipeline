@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "1.0",
+  "draft": false,
+  "projectId": "myapp",
+  "generatedAt": "2026-01-01T00:00:00+08:00",
+  "app": {
+    "name": "MyApp",
+    "displayName": "My App",
+    "bundleId": "com.example.myapp",
+    "scheme": "MyApp",
+    "appId": "1234567890",
+    "version": "1.0.0",
+    "versionSource": "pbxproj",
+    "projectFile": "MyApp.xcodeproj"
+  },
+  "ascMetadata": {
+    "root": "asc-workspace/metadata",
+    "layout": "three-dir",
+    "versionDir": "version",
+    "appInfoDir": "app-info",
+    "liveDir": "asc-workspace/metadata/live"
+  },
+  "locales": {
+    "capture": [
+      "en",
+      "de",
+      "ja"
+    ],
+    "editor": [
+      "en",
+      "de",
+      "ja"
+    ],
+    "asc": [
+      "en-US",
+      "de-DE",
+      "ja"
+    ],
+    "map": {
+      "en": "en-US",
+      "de": "de-DE",
+      "ja": "ja"
+    },
+    "ui": [
+      "en",
+      "de",
+      "ja"
+    ],
+    "excluded": []
+  },
+  "frames": {
+    "count": 6,
+    "slugs": [
+      "01-on-today",
+      "02-journey",
+      "03-story",
+      "04-memory",
+      "05-poster",
+      "06-photo"
+    ],
+    "byDevice": {
+      "iphone": 6
+    },
+    "notes": []
+  },
+  "devices": {
+    "profileSource": "device-profiles.json",
+    "active": [
+      "iphone-69"
+    ],
+    "profiles": {
+      "iphone-69": {
+        "name": "MYAPP-ASC-6.9",
+        "simType": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max",
+        "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-18-0",
+        "ascType": "IPHONE_67",
+        "pixels": [
+          "1320x2868"
+        ],
+        "shotsDir": "fastlane/screenshots",
+        "beautifiedDir": "fastlane/screenshots-beautified",
+        "udidFile": "fastlane/.simulator-udid",
+        "editorDevice": "iphone",
+        "exportSize": "1320x2868",
+        "foldable": false
+      }
+    }
+  },
+  "commands": {
+    "capture": "fastlane raw_screenshots device:iphone-69",
+    "pose": "",
+    "install": "",
+    "seed": "",
+    "clean": "mv fastlane/screenshots \"$TMPDIR/asc-archive/myapp/screenshots\"",
+    "captureManagesPose": false
+  },
+  "isolation": {
+    "editorPort": 3100,
+    "storageKey": "asc:project:myapp",
+    "cacheDir": "asc-workspace/.cache",
+    "simulator": "iphone-69",
+    "derivedData": "asc-workspace/.cache/DerivedData"
+  },
+  "knownQuirks": [
+    {
+      "id": "sandbox-privilege",
+      "note": "fastlane 必须前台提权运行；后台发起会败在 ~/Library/Logs 写入或 DerivedData 日志清理。",
+      "source": "references/gotchas-deadlock.md"
+    }
+  ],
+  "provenance": {
+    "app.bundleId": "MyApp.xcodeproj/project.pbxproj",
+    "app.version": "MyApp.xcodeproj/project.pbxproj",
+    "ascMetadata.root": "asc-metadata/canonical",
+    "locales.asc": "asc-metadata/canonical/version/1.0.0",
+    "devices.profiles": "fastlane/device-profiles.json",
+    "workspace.root": "(新建项目默认)"
+  },
+  "review": {
+    "conflicts": [],
+    "missing": [],
+    "notes": [
+      "v2 工作区示例：技能只写 asc-workspace/；src 不入库，本地改动放 editor/patches/。"
+    ]
+  },
+  "workspace": {
+    "root": "asc-workspace",
+    "layoutVersion": 2,
+    "legacy": false,
+    "editor": "asc-workspace/editor",
+    "patches": "asc-workspace/editor/patches",
+    "engineVersion": "app-store-screenshots-template@2026-10",
+    "capture": "asc-workspace/out/capture",
+    "beautified": "asc-workspace/out/beautified",
+    "upload": "asc-workspace/out/upload",
+    "reports": "asc-workspace/reports",
+    "review": "asc-workspace/review",
+    "cache": "asc-workspace/.cache"
+  }
+}

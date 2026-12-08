@@ -1,0 +1,35 @@
+# 可再生产物（可随时删除/重跑）
+/out/
+/.cache/
+/review/
+/editor/node_modules/
+/editor/.next/
+/editor/exports/
+/editor/public/screenshots/
+/editor/.env*.local
+/editor/.env
+/editor/capture/
+/seeds/*.store
+/seeds/*.store-*
+
+# 引擎 src 不入库（模板可重生成）；本地改动必须落到 patches/ 里
+/editor/src/
+/editor/style-prompts/
+
+# 必须入库的（显式例外，防止上面规则误伤）
+!/asc-contract.json
+!/device-profiles.json
+!/listing.json
+!/editor/app-store-screenshots.json
+!/editor/package.json
+!/editor/bun.lock
+!/editor/package-lock.json
+!/editor/tsconfig.json
+!/editor/next.config.mjs
+!/editor/components.json
+!/editor/tailwind.config.ts
+!/editor/postcss.config.mjs
+!/editor/patches/
+!/reports/
+!/seeds/manifest.json
+!/README.md

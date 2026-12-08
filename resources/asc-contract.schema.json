@@ -1,0 +1,501 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tokage/app-store-screenshots-pipeline/resources/asc-contract.schema.json",
+  "title": "asc-contract",
+  "description": "Per-project contract for the app-store-screenshots pipeline. Lives in the App project (fastlane/asc-contract.json), never in the skill repo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "app",
+    "ascMetadata",
+    "locales",
+    "frames",
+    "devices",
+    "commands"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "draft": {
+      "type": "boolean",
+      "description": "true = generated draft awaiting human confirmation; do not upload with draft=true."
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Stable per-project id, used for cache/archive/port namespacing."
+    },
+    "generatedAt": {
+      "type": "string"
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "bundleId",
+        "scheme"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "工程/产品技术名（可不同于市场名）"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "市场显示名；与技术名/bundleId 可不同"
+        },
+        "bundleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$",
+          "description": "不可变工程标识，不随品牌改名"
+        },
+        "scheme": {
+          "type": "string",
+          "minLength": 1
+        },
+        "appId": {
+          "type": "string",
+          "description": "App Store Connect numeric app id; may be empty only before upload stage."
+        },
+        "version": {
+          "type": "string"
+        },
+        "versionSource": {
+          "enum": [
+            "pbxproj",
+            "asc",
+            "manual"
+          ]
+        },
+        "projectFile": {
+          "type": "string"
+        }
+      }
+    },
+    "ascMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "layout"
+      ],
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "layout": {
+          "enum": [
+            "three-dir",
+            "asc-metadata",
+            "fastlane-asc-metadata",
+            "none"
+          ]
+        },
+        "versionDir": {
+          "type": "string"
+        },
+        "appInfoDir": {
+          "type": "string"
+        },
+        "liveDir": {
+          "type": "string"
+        }
+      }
+    },
+    "locales": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture",
+        "editor",
+        "asc",
+        "map"
+      ],
+      "properties": {
+        "capture": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Locale directory names produced by the capture step (e.g. fastlane language codes)."
+        },
+        "editor": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Locale keys used by the beautify engine (app-store-screenshots.json locales)."
+        },
+        "asc": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "App Store Connect locale codes (en-US, de-DE, ja, zh-Hans, ...)."
+        },
+        "map": {
+          "type": "object",
+          "description": "Any project-side code (capture or editor) -> ASC code.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "ui": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "App 实际支持的全部 UI 语言（来自 xcstrings/lproj/knownRegions）"
+        },
+        "excluded": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "App 支持但商店暂无本地化、因此本轮不出图的语言（必须显式记录，不能静默丢）"
+        }
+      }
+    },
+    "frames": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slugs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "byDevice": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profileSource",
+        "profiles"
+      ],
+      "properties": {
+        "profileSource": {
+          "enum": [
+            "device-profiles.json",
+            "inline-script",
+            "snapfile"
+          ]
+        },
+        "active": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Profile names to run this round. Empty = ask the user."
+        },
+        "profiles": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/deviceProfile"
+          }
+        },
+        "profilesPath": {
+          "type": "string",
+          "description": "device-profiles.json 的路径（v2 默认在 workspace 下）"
+        }
+      }
+    },
+    "commands": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "type": "string",
+          "description": "Whole capture command for the active profile, e.g. `fastlane raw_screenshots device:iphone-duo`."
+        },
+        "pose": {
+          "type": "string",
+          "description": "Foldable pose command. Empty for non-foldable-only projects."
+        },
+        "install": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "string"
+        },
+        "clean": {
+          "type": "string",
+          "description": "Remove/move stale shot dirs; must be mv, not recursive delete."
+        },
+        "captureManagesPose": {
+          "type": "boolean",
+          "description": "抓图命令自身会摆姿态；为 true 时 orchestrator 不要再单独执行 commands.pose，避免多入口重复旋转。"
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shotsDir",
+        "beautifiedDir",
+        "scaffold"
+      ],
+      "properties": {
+        "shotsDir": {
+          "type": "string"
+        },
+        "beautifiedDir": {
+          "type": "string"
+        },
+        "scaffold": {
+          "type": "string"
+        },
+        "uploadDir": {
+          "type": "string"
+        }
+      }
+    },
+    "isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "editorPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "storageKey": {
+          "type": "string"
+        },
+        "cacheDir": {
+          "type": "string"
+        },
+        "simulator": {
+          "type": "string"
+        },
+        "derivedData": {
+          "type": "string"
+        }
+      }
+    },
+    "knownQuirks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "note"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string"
+          },
+          "appliesTo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "description": "field path -> file (and optional :line) the draft value was read from.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "string"
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "layoutVersion"
+      ],
+      "properties": {
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "layoutVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "legacy": {
+          "type": "boolean"
+        },
+        "editor": {
+          "type": "string"
+        },
+        "patches": {
+          "type": "string",
+          "description": "补丁包目录（src/ 不入库，补丁入库）"
+        },
+        "engineVersion": {
+          "type": "string"
+        },
+        "capture": {
+          "type": "string"
+        },
+        "beautified": {
+          "type": "string"
+        },
+        "upload": {
+          "type": "string"
+        },
+        "reports": {
+          "type": "string"
+        },
+        "review": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "deviceProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "simType": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "ascType": {
+          "type": "string"
+        },
+        "pixels": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]+x[0-9]+$"
+          }
+        },
+        "shotsDir": {
+          "type": "string"
+        },
+        "beautifiedDir": {
+          "type": "string"
+        },
+        "udidFile": {
+          "type": "string"
+        },
+        "editorDevice": {
+          "type": "string"
+        },
+        "exportSize": {
+          "type": "string"
+        },
+        "seedDir": {
+          "type": "string"
+        },
+        "foldable": {
+          "type": "boolean"
+        },
+        "innerPortraitGuestOrientation": {
+          "type": "string",
+          "enum": [
+            "portrait",
+            "pud",
+            "landscape-left",
+            "landscape-right"
+          ],
+          "description": "折叠内屏竖直时，duoctl guest helper 的 orientation 事件值（Device Hub 同源；不是 devicectl 物理方向）。"
+        }
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "paths"
+      ]
+    },
+    {
+      "required": [
+        "workspace"
+      ]
+    }
+  ]
+}
