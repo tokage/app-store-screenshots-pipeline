@@ -27,7 +27,13 @@ sleep "$POSE_SETTLE"              # 等 4s；state 先于画面就报新姿态
 duoctl state                      # 读 activeScreen 与 orientation
 #   竖置 → 到此为止，一次都不转
 #   横置 → 只转一次：
-duoctl rotate portrait            # ⛔ 仅此一次
+# ⛔ 不要用 `duoctl rotate` 做单步：它是高层封装，内部会依次尝试
+# portrait / landscape-left / landscape-right / pud 四个方向（每个 0.6s），
+# 表现就是「2 秒内来回转」。单步用 devicectl：
+xcrun devicectl device orientation get -d "$UDID"
+xcrun devicectl device orientation rotate right -d "$UDID"   # 相对 90°
+xcrun devicectl device orientation set portrait -d "$UDID"   # 绝对（物理方向）
+# 每次都读回 get + active display；≥10s 后再决定是否下一步
 sleep "$POSE_SETTLE"              # 再等；⛔ 不要在 rotate 后立刻判定
 duoctl state                      # 校验 inner + portrait
 # 兜底判据：拍一张探针图，比像素是否落在 profile 的 pixels 集合里
@@ -61,7 +67,7 @@ duoctl state                      # 校验 inner + portrait
 ### 但有一格必须单独启动
 
 最后一格若停在「信息态」（正文 + 地图 + 动效），App 会持续重绘、永不静默，`snapshot()` 内部的
-`Wait for app to idle` 会永久挂住——和"模拟器卡死"长得一模一样。详见 `gotchas-deadlock.md` 坑 15。
+`Wait for app to idle` 会永久挂住——和"模拟器卡死"长得一模一样。详见 [failure-patterns.md](failure-patterns.md) 的“测试/截图”模式。
 
 拆分原则：
 
@@ -117,3 +123,49 @@ done
 
 正在跑的批次读的是启动那一刻的脚本。中途编辑会得到 `syntax error`，而产物已经被拷走一半——
 比"跑失败"更难收拾。要改就先停批次。
+
+
+## 三、运行中姿态：fastlane snapshot 会重启 Simulator
+
+实测（2026-10-26）：姿态摆成 `inner + portrait` 后启动 `fastlane snapshot`，
+第一张图仍是 **1398×2034 外屏**；同时 `duoctl state` 报 `inner/portrait`。
+原因是 `snapshot` 会 `open -a Simulator` 并卸载/重装 App，设备姿态在这期间被折回，
+而状态查询仍可能报旧值。
+
+规则：
+
+- **判据必须是像素**（2007×2853），不能只看 `duoctl state`。
+- 运行中守卫（`--keep`）必须把日志写文件，不能丢 `/dev/null`；日志是唯一能判断
+  「守卫是否纠正过」的证据。
+- 如果守卫仍压不住：改**直调 `xcodebuild test`**（不经过 snapshot 的 Simulator 重启），
+  或先 `simctl terminate` App 再摆姿态，保证测试启动时是内屏。
+- 收货门必须拿最终产物再判一次尺寸；跑前姿态正确不等于产物正确。
+
+
+## 四、运行模式
+
+自动化默认 headless：`xcrun simctl boot` + `bootstatus`，不打开 Simulator/Device Hub 窗口。
+姿态与截图都通过 `simctl`/`duoctl`/host capture 完成；GUI 只用于人工排障。
+
+## 五、Duo 姿态控制方法（2026-10 调研）
+
+| 动作 | 推荐命令 | 说明 |
+|---|---|---|
+| 铰链展开/半折 | `duoctl open` / `half` / `hinge <deg>` | IOHID/Device Hub 同源；duoctl 只适合铰链 |
+| 读方向 | `xcrun devicectl device orientation get -d <udid>` | simctl 没有 orientation 命令 |
+| **单步 90°（内屏）** | `xcrun simctl spawn <udid> ~/.cache/duoctl/duoctl-helper-* orientation landscape-left` | 实测：一次 guest 事件即从横屏到竖屏；Device Hub 同源 |
+| 物理方向读回 | `xcrun devicectl device orientation get -d <udid>` | `set` 只改物理传感器，**不保证 UI 旋转**（实测 get=portrait 时 UI 仍 rot90） |
+| 读面板/rotation | `duoctl state` 或 `xcrun devicectl device info displays -d <udid> --json-output -` | 以 active display 为准 |
+| 禁止 | `duoctl rotate` | 内部循环四个方向，2 秒内连续转，黑屏时更糟 |
+
+**实测映射**：内屏竖屏 `rot0` ↔ guest helper `orientation landscape-left`（一次事件，等 10s 后读回）。
+`devicectl get` 是物理传感器，可能显示 `portrait`/`portraitUpsideDown`，不能当 UI 方向；
+`devicectl set` 也不保证 UI 跟着转（实测失败）。合同字段：`innerPortraitGuestOrientation: landscape-left`。
+
+**黑屏**：停止发旋转；先等/重读面板，必要时重启模拟器或回 Device Hub 手动摆。连续转只会更糟。
+
+参考：[auto-mobile #8351](https://github.com/kaeawc/auto-mobile/issues/8351)（simctl 无 orientation；
+devicectl get/set/rotate 在模拟器可用；Duo 可能需 hinge/orientation relay）、
+[auto-mobile #8343](https://github.com/kaeawc/auto-mobile/pull/8343)（hinge 经 IOHID/CtrlProxy，
+Device Hub 同源信号）、[baguette #97](https://github.com/tddworks/baguette/pull/97)
+（Duo 旋转走 guest pose helper；orientation 曾“报成功但不转”；超时要停）。

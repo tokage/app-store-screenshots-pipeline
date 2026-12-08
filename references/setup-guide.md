@@ -53,7 +53,8 @@ open -a DeviceHub                    # 直接开
 ```
 
 日常抓图不需要开它——设备由脚本创建和复用（见下一节）；需要**人工做一次**的只有两件：
-在 Device Hub 里删掉废弃设备核实存储占用，以及在没装 `duoctl` 时手动展开折叠屏。
+Device Hub 只用于**人工排障/手动操作**（删废弃设备、没装 `duoctl` 时手动展开）；
+截图流水线本身使用 headless 的 `xcrun simctl boot`，不依赖 Device Hub 窗口。
 
 ### 设备只创建一次，之后所有项目复用
 
@@ -82,8 +83,8 @@ bash scripts/init_simulator.sh <profile> --take-over  # 确认接管别人正在
 **接管保护**：命中的若是别人名字的设备且当前 `Booted`，脚本 `exit 3` 拒绝接管——
 它可能正被另一个项目跑着。除非加 `--take-over`。
 
-**子串陷阱**：`--prune` 的判据必须是精确匹配。档案叫 `ASC-DUO` 时，`VR-ASC-DUO` 和
-`ODM-ASC-DUO` 都包含这个子串，按子串删就是删别人的设备。
+**子串陷阱**：`--prune` 的判据必须是精确匹配。档案叫 `ASC-DUO` 时，`APP1-ASC-DUO` 和
+`APP2-ASC-DUO` 都包含这个子串，按子串删就是删别人的设备。
 
 **共享的代价**：模拟器的相册、SwiftData 容器、状态栏覆盖、首次启动标记都是设备级的。
 共享一台意味着 A 写进相册的种子照片会出现在 B 的截图里（张数尺寸全对，收货门查不出来），
@@ -107,7 +108,7 @@ fastlane --version
 看起来像 fastlane 没装，是常见的误判来源。
 
 抓图用 snapshot（`fastlane snapshot` / `Snapfile` 的 `language` × `locale` 矩阵），
-配置写法见 [references/snapfile-fastfile.md](snapfile-fastfile.md)。
+抓图适配层写法由模型按 [capture-adapter.md](capture-adapter.md) 在项目内决定。
 
 ## 三、bun-node —— 美化工程运行时（必需）
 

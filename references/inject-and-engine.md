@@ -13,7 +13,14 @@ python3 scripts/inject_screenshots.py \
   --dry-run
 ```
 
-四道门：**张数**（幻灯片数 = slug 数，每区都真拷到）、**尺寸**（`--expect-size`，抓错设备第一症状）、
+v2/多语言项目额外用两个参数把「listing ↔ 抓图目录」接起来：
+
+- `--listing asc-workspace/listing.json`：从 `slides[].slug/source` 取顺序与源文件名；
+  `--src-pattern "...-{source}.png"` 里的 `{source}` 由它替换。
+- `--src-locale-map en=en-US,ja=ja-JP,zh=zh-Hans`：引擎语言码 → 抓图目录名。
+- `screenshot` 为空的 slide（no-device / 纯文字版式）不参与注入，计入「X 格无图」而不是失败。
+
+四道门：**张数**（需注入的幻灯片数 = slug 数，每区都真拷到）、**尺寸**（`--expect-size`，抓错设备第一症状）、
 **跨区一致**（同一格在各区的像素尺寸必须相同，防"一半内屏一半外屏"）、**覆盖保护**
 （目标已存在且内容不同，必须 `--force` 才覆盖）。
 
@@ -77,7 +84,27 @@ export function duoW(cW: number, cH: number, clamp = 0.78) {
 
 同一批图必须**全部**过，不能抽样：重叠只发生在某一版式上，抽样极容易正好错过。
 
-## 四、常见误判
+## 四、模板能力：先调模板，再写 CSS
+
+当前模板内置四层可调项。遇到「这套图不适合这个 App」时，**先在这四层里组合**，不要再给项目写一套临时 CSS，否则下个项目无法复用、导出也容易漏掉背景/多设备。
+
+| 层 | 位置 | 能解决什么 |
+|---|---|---|
+| 预设 Presets | `src/lib/presets.ts`；工具栏 **Presets** | 整组换主题、背景、边框、版式节奏；保留文案/截图/文字图层/屏数 |
+| 逐屏背景 | `slide.background`；Inspector **Background** | 纯色块、双色渐变、照片、跨屏 panorama、压暗 scrim |
+| 机身样式 | `slide.frameStyle` / `frameColor` | `real` 真实机身、`solid` 纯色剪影、`none` 无边框卡片 |
+| 多设备图层 | `slide.extraDevices[]`；Elements 里的 **+ Device** | 第三台以后的设备，各自截图/边框/透明度/旋转/层级 |
+
+**四条不能破的约束：**
+
+1. **预设几何必须用归一化锚点。** `x`/`w` 是画布宽度的比例，设备高度由当前设备的机身比例算出，纵向用 `bottom` 或 `centerY` 锚定。不要写死 `y: 1200` 或按某一台设备的像素调参——这正是 shipp `tmpl/*.json` 换台设备就散架的原因（见 `template-comparison.md`）。
+2. **`inverted` 是“切到 theme.bgAlt/fgAlt”，不是“深色”。** 浅色主题的 `inverted=true` 是深底浅字；深色主题（如 `midnight-glow`）的 `inverted=true` 反而变成浅底深字。深色照片上要浅字，保持 `inverted=false`。写预设前先看 `THEMES` 的 `bg/fg/bgAlt/fgAlt`。
+3. **背景图必须是本地路径。** `/backgrounds/*.svg`、`/screenshots/uploaded/*.png` 或 `data:`；不要热链 Pexels/Unsplash。导出前的 `preloadImages()` 只保证本地资源与配置了 CORS 的远程资源可用。`panorama` 只在 Connected 模式生效；缩略图渲染的是三屏切片，横向位置是近似，最终导出按真实屏序裁切。
+4. **新增设备图层要同步资产预加载与复制。** `screenshot-editor.tsx` 的 `assetPaths`、`duplicateSlide`、`patchElementTransform` 都要覆盖 `extraDevices`；图层截图为空时渲染回退主截图，这是“新加一台设备不用再上传第二张图”的约定，不要改成空白。
+
+**预设与 shipp 模板的关系：** 只借“整屏配方 + 多设备 + 照片背景 + 边框样式”的概念，不搬数据。shipp 的 JSON 里 `title.scale` 是负数/旧语义、`background.value.url` 与当前运行时字段不同、`background.offsetX` 是 1290px 画布下的像素值；直接导入会得到错位、黑底或不可见文字。要复用某个 shipp 构图，按上面的归一化字段重写成一条 preset recipe。
+
+## 五、常见误判
 
 - **"编辑器里换了设备但图没变"**：`slidesByDevice` 里新设备是空数组或缺失 ⇒ 引擎会回落默认 starter，
   指向不存在的图。注入脚本的"幻灯片数 ≠ slug 数"就是拦这个的。

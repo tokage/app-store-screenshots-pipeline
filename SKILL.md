@@ -1,7 +1,7 @@
 ---
 name: app-store-screenshots-pipeline
 description: End-to-end App Store screenshot and listing pipeline for iOS projects. Reads the listing from the project's own docs, captures frameless screenshots with fastlane across every locale and device (foldables included), gates the output by count, size, mtime and cross-locale pixels, injects them into the bundled Next.js beautify editor, proves the running editor in a real browser, exports, stages the upload tree, then pushes screenshots and metadata to App Store Connect and verifies by read-back. Absorbs the retired ios-fastlane-screenshots skill. 触发：跑截图流水线、给这个 App 出商店图、准备 App Store 截图、配 fastlane 多语言多设备截图、snapshot 抓图加框、更新商店页文案与更新说明。
-version: 2.1.0
+version: 2.3.0
 agent_created: true
 ---
 
@@ -20,8 +20,12 @@ agent_created: true
 | 5 | 推截图 + 推文案 | `asc` 回读逐张/逐字段一致 |
 
 > **贯穿全程的不变量：一个语言区是一笔事务。** 跑完一个区的所有格 → 验这个区 →
-> 再进下一个区。批量循环在某个区失败后继续往下跑，会把一次失败变成 N 次排查——
-> 这是九语实测里最贵的错误。
+> 再进下一个区。批量循环在某个区失败后继续往下跑，会把一次失败变成 N 次排查。
+
+> **职责边界（先读 [references/architecture.md](references/architecture.md)）：**
+> **技能**规定阶段、契约、门与验收；**模型**读项目代码后决定“怎么拍、用什么测试/lane、
+> 注入什么 demo 数据、怎么写文案”；**项目**（`asc-workspace/`）保存所有项目特有事实与操作。
+> 技能仓库不保存任何项目的 lane/test/命令/文案；换项目必须从项目发现重新开始，禁止照抄。
 
 ## 何时用
 
@@ -31,6 +35,9 @@ agent_created: true
 技能装在用户级，任何项目都能调；每个项目自己生成 `<app-root>/app-store-screenshots/`。
 
 ## 阶段 0 — 依赖与设备档案
+
+**运行模式固定 headless**：自动化只用 `xcrun simctl boot`/`bootstatus`，不打开 Simulator/Device Hub；
+GUI 只用于人工排障。没有窗口服务器也必须能跑。
 
 先体检，不要凭记忆判断环境：
 
@@ -46,6 +53,7 @@ python3 scripts/check_environment.py --app-root .
 
 ```bash
 bash scripts/device_profile.sh --list
+# v2 项目：设备档案在 asc-workspace/device-profiles.json；上面脚本会自动回退到它
 ```
 
 **设备身份只有一个出口。** 一台设备同时决定九个值：模拟器类型、runtime、ASC 槽、
@@ -61,6 +69,31 @@ eval "$(bash scripts/device_profile.sh --export <profile>)"
 
 档案格式、字段含义、多设备四条硬约定见
 [references/listing-and-devices.md](references/listing-and-devices.md)。
+
+**项目事实优先读合同。** 项目里若有 `fastlane/asc-contract.json`，appId、要发布的版本、
+scheme、ASC 元数据根与布局、语言三套映射、格数、抓图/姿态/安装命令与已知坑都从合同取，
+不要再现场推断。没有就先只读生成草稿、逐条确认后再入库（草稿只打印，不写 App 项目）：
+
+```bash
+python3 scripts/contract.py draft --app-root <app-root> --sources
+python3 scripts/contract.py validate --contract fastlane/asc-contract.json
+```
+
+**语言先跑计划，再动其他阶段。** App 支持语言从 xcstrings/lproj/knownRegions 读，
+商店语言从 ASC 元数据读，交付语言 = 两者交集；UI 有、商店没有的语言必须写进 `excluded`，
+不许静默丢：
+
+```bash
+python3 scripts/locale_plan.py --app-root <app-root>          # 只看
+python3 scripts/locale_plan.py --app-root <app-root> --write  # 写合同+listing
+```
+
+字段、归属、传播规则见 [references/contract.md](references/contract.md) 与
+[references/locale-plan.md](references/locale-plan.md)。
+合同缺 `devices.active` / `app.version` / `listing.json` / 格数不一致时，**由技能在运行时问用户**
+（问题清单见该 reference §四），不要替用户猜。
+新项目统一写 `asc-workspace/`（合同用 `workspace` 块，`src/` 走补丁包）；老项目保持
+`paths` 现状，迁移用 `scripts/migrate_workspace.py`（默认 dry-run）。
 
 **设备只创建一次。** `simctl create` 不查重，每次无脑建会让机器堆出十几台同名设备
 （每台 1–3 GB）和一串 `Clone N` 克隆体，最后 CoreSimulator 越跑越慢甚至挂住。
@@ -123,11 +156,12 @@ python3 scripts/preflight_listing.py --listing listing.json \
 **用上一版文案却不声明版本**。美化阶段每一格都要显示文字，后补等于重导一遍；
 更糟的是文案决定构图意图，场景一开始就可能选错。
 
-> **逐步清单**：[references/per-locale-runbook.md](references/per-locale-runbook.md)
-> —— A0 先过本门，然后一次性准备 4 步 + 收尾 3 步、每区循环 14 步，**每步一个判据**。
-> 骨架与约束对所有项目一样，差异只在几个占位符（bundle id / lane 名 / 目标尺寸）。
+> **项目发现与适配**：先按 [references/project-discovery.md](references/project-discovery.md)
+> 逐格回答“哪一屏、怎么到、初始状态、注入什么、怎么拍、怎么判对”，把结果写进项目
+> `capture-plan` 与 `listing.slides[].expect`；适配层契约见
+> [references/capture-adapter.md](references/capture-adapter.md)。
 > **不许跳步**：判据不过就停在原地，跳过的步必须记成"未验证"，不许写成"通过"。
-> 下面的 1–5 是**决策与门**，runbook 是**手怎么动**，两者不重复。
+> 下面的 1–5 是**决策与门**；具体命令由模型读项目代码后产生，技能不提供。
 
 1. **对照线上现状**，看现在是什么，再决定这轮改哪儿：
 
@@ -152,31 +186,26 @@ python3 scripts/preflight_listing.py --listing listing.json \
    `slug` 必须与后面 `inject_screenshots.py --slugs` 一字不差；`title` / `caption` 是
    美化稿上真正显示的字，不是内部说明。写完**重跑门 0**，绿了才进第 3 步。
 
-3. 抓图走项目的 snapshot lane（**不要** frameit——机身由美化工程画）：
+3. 抓图用**项目自己的**命令（`asc-contract.json` 的 `commands.capture`）。
+   lane/test/脚本、语言/设备参数、demo 数据、并发策略都由模型读项目代码后决定，
+   写进项目 `capture-plan`；技能只提供设备/语言/验收原语。
+   适配层必须满足 [references/capture-adapter.md](references/capture-adapter.md) 的契约：
+   确定性、单格可定位、缺格非零退出、每区先首图验语言、失败即停、成功自动清理原始帧。
 
-   ```sh
-   # Fastfile 里的关键三项，缺一项就会抓到不确定的东西
-   capture_languages(...)      # 语言来自档案/配置，不要手抄
-   capture_devices(...)        # 来自 DEV_*，不要手抄
-   # 并发必须关：Xcode 会复用同一个模拟器，两个语言区同时跑会互相污染
-   sh "xcodebuild test ... -parallel-testing-enabled NO ..."
-   ```
-
-   `Snapfile` / `Fastfile` 的写法、`clear_previous_screenshots` 的坑、部分重跑
-   （项目自己的 `SHOT_MODE` 那类逃生开关）、九语种子库准备，见
-   [references/snapfile-fastfile.md](references/snapfile-fastfile.md) 与
-   [references/multilocale-batch.md](references/multilocale-batch.md)。
-
-4. 折叠设备先摆姿态，再启动 UI 测试：
+4. 折叠设备先摆姿态，再启动 UI 测试。**姿态是独占操作、只允许一个入口**：
+   合同 `commands.captureManagesPose=true` 时，抓图命令（lane）已经摆过姿态，**不要再单独执行
+   `commands.pose`**；`duo_pose.sh` 内部有独占锁、目标复检与跨进程 10s 冷却，多个入口同时调用
+   也只有第一个会真正 rotate。
 
    ```bash
    bash scripts/duo_pose.sh <profile>    # 非折叠档案静默跳过，可直接无条件调用
    ```
 
    目标姿态固定为**内屏 + 竖置**。它做四件手工做不可靠的事：展开内屏 → **读方向**
-   → 竖置直接用、横置**只转一次** → 校验 `inner + portrait` → **真抓一张探针图比像素**。
-   ⛔ 竖置时一次都不转，转过的也不再转第二下 —— 第二下会把画面转回去，而 duoctl
-   每次都返回成功。`duoctl state` 已报新姿态但画面还在旧姿态是常态，判定必须以像素为准。
+   → 竖置直接用；非竖置**每次 rotate 后等姿态稳定（方向离开旧值、像素一致、连续两次一致），
+   不符合预期才发下一次（最多 2 次，到上限停止）** → 校验 `inner + portrait`
+   → **真抓一张探针图比像素**。⛔ 已在竖置时一次都不转 —— 第二下会把画面转回去，
+   而 duoctl 每次都返回成功。`duoctl state` 已报新姿态但画面还在旧姿态是常态，判定必须以像素为准。
    时序细节与半折布局约束见 [references/foldable-and-multishot.md](references/foldable-and-multishot.md)。
 
 5. **门：收货门。**
@@ -184,6 +213,7 @@ python3 scripts/preflight_listing.py --listing listing.json \
    ```bash
    python3 scripts/verify_shots.py \
      --root "$DEV_SHOTS_DIR" --pattern "<前缀>-*.png" \
+     --locales "$DEV_CAPTURE_LOCALES" \
      --expect-size "${DEV_PIXELS%% *}" --expect-count 6 \
      --since "$RUN_STARTED_AT"
    ```
@@ -193,10 +223,9 @@ python3 scripts/preflight_listing.py --listing listing.json \
    **跨区 md5 互异**（切了语言但没真生效，九区一模一样）。
    有区不合格就停，不要"先跑完再一起看"。
 
-抓图阶段的硬故障（xcodebuild 残留锁 / 模拟器 Invalid state / 系统权限弹窗挡住点击 /
-按本地化文案定位控件导致某区静默少图 / 拿旧二进制验收改动）逐条写在
-[references/gotchas-deadlock.md](references/gotchas-deadlock.md)，
-遇到"跑不动"或"少图"先查那里，不要重新设计流程。
+抓图阶段反复出现的**失败模式**（权限弹窗、语言缓存、静默少格、折叠设备黑屏/外屏、
+旧二进制）见 [references/failure-patterns.md](references/failure-patterns.md)；
+具体项目的卡点写在项目 `reports/`，不要塞回技能。
 
 ## 阶段 2 — 注入与美化工程
 
@@ -225,11 +254,46 @@ python3 scripts/preflight_listing.py --listing listing.json \
 4. **非破坏性重入**：`app-store-screenshots.json` 已存在时**绝不覆盖**。
    只有用户明确说"只刷新图"时才只重拷图片，手工排版全部保留。
 
+5. **模板新鲜度 + 补丁审计门（v2 工作区）**：`editor/src` 是模板的副本，本地改动全在
+   `editor/patches/`。模板 `src/` 更新后，**不要手拷 `src`**；先按 workspace 升级：
+
+   ```bash
+   # 在技能仓库根执行；默认 dry-run，只打印 hash/patch/备份位置
+   python3 scripts/update_template.py --app-root <app-root>
+   python3 scripts/update_template.py --app-root <app-root> --confirm
+   ```
+
+   脚本会把旧 patch 应用到新模板、跑审计、备份 `editor/src`，再重生成
+   `0001-local-src.patch` 与 `TEMPLATE_VERSION`。有冲突/`.rej`/`[BLOCKING]` 会中止，
+   `editor/src` 不变。多个项目可重复传 `--app-root`；legacy scaffold 先跑
+   `migrate_workspace.py`。**遇到 `.rej` 不要逐条塞回**：旧 patch 可能把旧模板退版
+   （`LocalizedText`→`string`、删 `pickScreenshot`、砍 watch 尺寸）编码成删除；
+   按 [references/git-boundary.md](references/git-boundary.md) 的「patch 冲突：三路合并」
+   只保留真正的本地功能。
+
+   然后强制校验模板 hash 并审计能力删除：
+
+   ```bash
+   python3 scripts/audit_editor_patch.py --fail-on-drift   # 在 asc-workspace/ 下执行
+   ```
+
+   `[BLOCKING]` = 某个 export 被删且补丁里再没定义回来，**必须停下**：要么把能力补回
+   `src/`，要么 `--allow <名称>` 显式豁免并写进 `editor/patches/NOTES.md`。
+   `[DRIFT]` = `TEMPLATE_VERSION` 的 `src_sha256` 不是当前模板，说明模板已变而项目未升级。
+   这一步存在的唯一原因：`diff -ruN 模板 src` 里「模板升级」与「本地退版」长得完全一样，
+   已经发生过两次「本地编辑器比模板弱」而无人发现（`pickScreenshot` 整个消失、
+   `LocalizedText` 退化成 `string`）。细节见
+   [references/git-boundary.md](references/git-boundary.md) 的「补丁方向陷阱」与
+   「升级其他项目到最新模板」。
+
+   **门**：审计无 BLOCKING、无 DRIFT；升级/构建后重开编辑器，全量重导并重跑门 3/4。
+
 ## 阶段 3 — 编辑器跑起来
 
 ```bash
-cd app-store-screenshots && bun install && bun run dev
-# 没有 bun：npm install && npm run dev
+cd asc-workspace/editor && bun install && bun run dev
+# v2：先写 editor/.env.local 或启动时带 NEXT_PUBLIC_ASC_PROJECT_ID=<projectId>
+# 老项目路径是 app-store-screenshots/；没有 bun 用 npm install && npm run dev
 ```
 
 **`curl` 返回 200 不是证据。** 渲染发生在客户端，水合阶段崩掉的页面照样回 200。
@@ -252,6 +316,23 @@ localStorage 导致的水合崩溃、以及"验证服务器活着"的正确姿�
 
 **门**：真浏览器 DOM 里运行时错误 0 且真实文案 >0。这两条都过了才交给人微调。
 微调是反复的，交出去之后用户随时可以重开地址，改动持久化在 JSON 里。
+
+**模板里已有的事，不要另起方案：**
+
+- **标题自适应**：模板的 `Caption` 把字号挂在 `--cap` 变量上，导出前对即将被截图的
+  DOM 节点跑 `fitCaptionsIn()` 二分到放得下。⛔ 不要改成 `transform: scale()`——
+  `modern-screenshot` 克隆 DOM 时会丢掉 transform，屏幕看着小了、成品仍是原字号并压住截图。
+- **iPad 边框**：由 CSS 绘制（`SIDE = 4` / `TOP = 3.2`），不是 `ipad-mockup.png`。
+  那份样机黑边 146px（8.2%），加框后明显比 iPhone 宽并侵入截图。
+  事故分析与判别方法见 [references/editor-runtime.md](references/editor-runtime.md) 第 3、4 节。
+- **预设、逐屏背景、边框样式、多设备图层**：模板已经内置，不要再给单个项目写临时 CSS。
+  换风格先开 **Presets**（8 套，按设备/方向过滤）；单屏照片/纯色/渐变用 Inspector 的
+  **Background**；想要纯色剪影/无边框时用 **Device frame** 的 solid/none；第三台以后用 **+ Device**。
+  应用预设会保留文案、截图、文字图层和屏数，但会重置该设备 deck 的版式——应用后仍要重跑门 3/4。
+- **背景图只用本地资源**：`public/backgrounds/` 或上传后的 `/screenshots/uploaded/`。
+  shipp 的 `tmpl/*.json` 是 2026-02 的旧格式（负面 `scale`、`background.value.url`、
+  1290px 画布像素 offset），不可直接导入；要复用的只是构图。约束与字段见
+  [references/inject-and-engine.md](references/inject-and-engine.md) 第四节。
 
 ## 阶段 4 — 导出与 staging
 
@@ -278,6 +359,15 @@ bash scripts/stage_beautified.sh <导出目录或 zip> \
 槽位与像素的对应关系、以及"为什么 Duo 是独立槽而不是塞进 6.9 寸"，见
 [references/publish-asc.md](references/publish-asc.md) 与
 [references/inject-and-engine.md](references/inject-and-engine.md)。
+
+**导出后抽检标题没压到截图**（`device-bottom` 类布局，长文案最容易翻车）：
+
+```bash
+python3 scripts/verify_caption_clearance.py <beautified 目录> --device-top-ratio <该布局的设备顶比例>
+```
+
+`overlap` 就是 FAIL——文字已经印到设备屏幕上。比例是每个布局固定的设计值，量一次、写进
+runbook、整批复用；判断方法与适用范围见 [references/acceptance.md](references/acceptance.md) 第 3 节。
 
 ## 阶段 5 — 推截图与推文案
 
@@ -342,15 +432,24 @@ bash scripts/publish_asc.sh --app-id "$APP_ID" --version "$VERSION" \
   不许 shoot lane、不许先摆姿态）。缺文案只许去问，三选一答复之前不动手。
 - **不自己编文案、不留 `TODO` 占位、不说「先拍着文案后补」**（图与文案会各走各的，
   且要到商店页才发现；后补文案等于整批重导）。
+- **demo/seed 不得在普通 Debug/Release 自动播种**：必须由专用 launch flag 显式开启，并使用独立数据容器（优先内存 store）；Release 包不得包含 demo fixture。发现项目是 `#if DEBUG` 无条件注入时，先改成显式 flag + 隔离 store，再抓图。
 - **不用 `simctl create` 裸建设备**（绕开 `init_simulator.sh` 就会重复建、堆满磁盘）。
 - **不按设备名查重**（按 `simType` + `runtime` 查重；按名字查重 = 每个项目一套设备）。
 - **不删同规格但名字不同的设备**（那是别的项目的，`--prune` 只清本档案精确同名与克隆体）。
+- **不用 `transform: scale()` 压标题**（导出克隆 DOM 会丢掉 transform，屏幕小了成品没小）。
+- **不把「模板有、本地没有」当成精简**：patch 里只删不加的 hunk 默认是错误，先跑
+  `audit_editor_patch.py`，豁免要留 `NOTES.md`。
+- **不在模板 `src/` 改动后沿用旧 patch**：补丁会 apply 失败或默默回退能力，必须重生成
+  patch + `TEMPLATE_VERSION` + 全量重导一次。
 
 ## 文件索引
 
 | 文件 | 讲什么 |
 |---|---|
 | `scripts/check_environment.py` | 四态体检 |
+| `scripts/contract.py` | 项目合同：读取 / 校验 / 只读草稿（appId、版本、元数据布局、语言映射、命令、已知坑） |
+| `scripts/locale_plan.py` | 从项目推导语言计划并传播到合同 / listing / Snapfile / deck |
+| `scripts/migrate_workspace.py` | 老项目迁移到 `asc-workspace/`（dry-run / 路径改写 / 回滚清单） |
 | `scripts/preflight_listing.py` | **截图前文案门**：文案或元数据位置缺失就 exit 1，不许开拍 |
 | `scripts/device_profile.sh` | 设备身份唯一出口（JSON → `DEV_*`） |
 | `scripts/init_simulator.sh` | 设备绑定：复用优先、落盘 UDID、`--prune` 清场 |
@@ -359,22 +458,27 @@ bash scripts/publish_asc.sh --app-id "$APP_ID" --version "$VERSION" \
 | `scripts/inject_screenshots.py` | 注入四门 |
 | `scripts/stage_beautified.sh` | 导出树 → ASC 上传树 + 硬门 |
 | `scripts/publish_asc.sh` | 文案五步 + 回读验收 |
+| `scripts/audit_editor_patch.py` | **补丁能力门**：`-` 行删掉的 export 回不来就 exit 1（防本地编辑器比模板弱） |
+| `scripts/verify_caption_clearance.py` | 导出后抽检：标题墨迹底 vs 设备顶（防长文案压进截图） |
 | `scripts/probe_environment.py` | 环境探针（被体检调用） |
 | `resources/device-profiles.example.json` | 设备档案样例，拷到项目里改值（`name` 只是标签，改不改前缀都不影响查重） |
+| `resources/asc-contract.schema.json` · `asc-contract.example.json` · `asc-contract.legacy.example.json` | 项目合同 schema 与 v2/legacy 示例（数据写到项目，不要集中到技能仓库） |
+| `resources/gitignore/asc-workspace.gitignore` | 工作区推荐 git 边界（可再生产物忽略、配置/补丁/报告保留） |
 | `resources/template/app-store-screenshots/` | 美化工程模板（Next.js + 设备机身 + 版式） |
 
-references 里按问题域分，遇到具体问题再翻，不要顺序通读。
-**只有一份要顺序照做，其余都是查**：
+references 按职责边界分：**先读 architecture；项目发现/适配/验收是模型必读；其余是查。**
 
-- **逐步清单（顺序照做）**：[per-locale-runbook.md](references/per-locale-runbook.md)
-- 契约、设备与设备绑定：[listing-and-devices.md](references/listing-and-devices.md)
-- 抓图：[snapfile-fastfile.md](references/snapfile-fastfile.md) ·
-  [multilocale-batch.md](references/multilocale-batch.md) ·
-  [foldable-and-multishot.md](references/foldable-and-multishot.md) ·
-  [demo-data-builder.md](references/demo-data-builder.md)
+- **总架构（先读）**：[architecture.md](references/architecture.md)
+- 项目发现（模型执行，技能验收）：[project-discovery.md](references/project-discovery.md)
+- 抓图适配契约：[capture-adapter.md](references/capture-adapter.md)
+- 验收：[acceptance.md](references/acceptance.md)
+- 通用失败模式：[failure-patterns.md](references/failure-patterns.md)
+- 契约、设备与设备绑定：[contract.md](references/contract.md) ·
+  [locale-plan.md](references/locale-plan.md) ·
+  [listing-and-devices.md](references/listing-and-devices.md)
+- 设备：[foldable-and-multishot.md](references/foldable-and-multishot.md)
 - 美化：[inject-and-engine.md](references/inject-and-engine.md) ·
   [editor-runtime.md](references/editor-runtime.md)
 - 上传：[publish-asc.md](references/publish-asc.md)
-- 排障：[gotchas-deadlock.md](references/gotchas-deadlock.md)
 - 环境与边界：[setup-guide.md](references/setup-guide.md) ·
   [git-boundary.md](references/git-boundary.md)

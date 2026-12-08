@@ -71,3 +71,98 @@ grep -c "<任一 slide 的真实文案>" "$TMPDIR/dom.html"                     
 ```
 
 DOM 几十 MB 属正常：画布把每张 PNG 内联成 `data:` URI（比 `grep -o "<img"` 与 `grep -o "data:image"` 的数量）。
+
+
+## 2. 跨项目 localStorage 串缓存：storageKey 必须项目专属
+
+引擎常量 `STORAGE_KEY` 现在是：
+
+```ts
+export const STORAGE_KEY =
+  process.env.NEXT_PUBLIC_ASC_PROJECT_ID
+    ? `asc:project:${process.env.NEXT_PUBLIC_ASC_PROJECT_ID}`
+    : "app-store-screenshots:project:v1";
+```
+
+启动编辑器必须带项目 id（或在 `editor/.env.local` 写一行）：
+
+```bash
+cd asc-workspace/editor
+NEXT_PUBLIC_ASC_PROJECT_ID=<projectId> bun run dev
+# 或：echo 'NEXT_PUBLIC_ASC_PROJECT_ID=<projectId>' > .env.local
+```
+
+合同 `isolation.storageKey` 应等于 `asc:project:<projectId>`；没设 env 时会回落到旧共享 key，
+多个项目同机打开就可能读到别人的 localStorage 而整页崩。`migrate_workspace.py` 会写 `.env.local`。
+
+## 3. 标题过长溢出、压到截图上（长文案 / 西文 / iPad 最容易）
+
+**症状**：默认英文文案放得下，换成德/法/葡或 iPad 尺寸后，标题折成 4–5 行，最后一行
+写进设备屏幕区域，字压在截图上。中文短句看不出来，所以经常到提审前才发现。
+
+**根因链（四层，缺一层都解释不通）**：
+
+1. 标题框是固定矩形（`rectFor("caption")`），高度按设计比例给，不随内容长。
+2. `caption` 的 `zIndex = 4` 高于 `device = 3` ⇒ 溢出部分**不会**被设备遮住，而是盖在截图上。
+3. `device-bottom` 布局里标题框底边（`0.08 + 0.28 = 0.36cH`）本来就低于设备顶（约 `0.26cH`），
+   所以「放得下框高」并不等于「没压到设备」。
+4. 字号只跟 `min(cW, cH)` 线性缩放，与文案长度无关 ⇒ 越长越完蛋。
+
+**唯一可控旋钮是字号**，不是 `transform`、不是容器高度：
+
+- ⛔ **不能用 `transform: scale()`**。导出走 `modern-screenshot`，它克隆 DOM 重建节点，
+  克隆体不继承 `transform`：屏幕上看已经缩小，导出仍是原尺寸并压住设备。
+- ⛔ **不能在组件内 `useLayoutEffect` 只量一次**。首帧量到的是塌缩布局
+  （实测高度 14px / 40px），会被误判「放得下」而把 `scale=1` 写死。
+- ⛔ **不能靠首帧容器宽度算行数**。`react-rnd` 首帧宽度未定，会算成 3 行而实际是 4 行。
+
+**可行做法：把所有字号挂在同一个 CSS 变量上，二分它。**
+
+```tsx
+// 字号/行距/间距一律写成 calc(var(--cap) * k)，k 是相对 unit 的系数
+const k = (x: number) => `calc(var(--cap) * ${x})`;
+<div ref={contentRef} data-fit-max={avail} data-fit-unit={unit}
+     style={{ "--cap": `${unit * fitScale}px` }}>
+```
+
+`data-fit-max`（可用高度）由外层算，**必须以设备顶为硬边界**：
+
+```ts
+captionMaxH = min(框高, 设备顶 − 标题顶 − 0.02·cH)   // 且仅在标题与设备「横向重叠」时才取这条
+```
+
+`split-landscape` 这类左右并排布局不满足横向重叠，直接用框高，否则会被误压成小字。
+
+二分本身要求「改变量 → 读高度」在同一帧内同步完成（`probe()` 里 `setProperty` 后立刻
+`getBoundingClientRect()`），不要跨 `await`/`requestAnimationFrame` 再读，否则量到中间态。
+另外 `probe` 时临时把宽度钉到 `boxW * 0.98`，排除父容器首帧宽度未定导致的少算行数。
+
+**预览与导出必须共用同一份算法**：`fitCaptionEl` 给单个标题，`fitCaptionsIn(root)` 给整棵树；
+`captureSlide` 之前对**即将被克隆的那个节点**再跑一次（`fitCaptionsIn(el)`），因为预览态的
+fit 可能发生在字体就绪之前，而克隆按此刻的行内样式走。
+
+**验收不靠肉眼**：按行扫像素（见 `references/acceptance.md`），断言「标题区最窄墨行」在
+设备顶之上有留白。
+
+## 4. 设备边框与素材：mockup PNG 的黑边占比是硬约束
+
+样机 PNG 的黑边宽度是**素材自带的**，叠加坐标再怎么调也调不窄：
+
+| 素材 | 屏幕四周黑边 | 占比 |
+|---|---|---|
+| `mockup.png`（iPhone） | 46–52px @1022 宽 | 5.1% |
+| `ipad-mockup.png` | 142–146px @1780 宽 | **8.2%** |
+
+同一套排版下，iPad 的边框会明显比 iPhone 宽，视觉上「侵入」截图内部。挖孔坐标和 overlay
+完全吻合也不行——问题不是坐标错，是素材本身。
+
+**结论：iPad 用 CSS 画框，不要用 PNG 叠加。**
+
+- 保持 `aspectRatio: "1780 / 2550"` 不变 ⇒ 既有布局、`IPAD_RATIO`、尺寸公式全都不受影响。
+- 边框宽度写成显式百分比（`SIDE = 4`、`TOP = 3.2`），屏幕区 = `100 - 2*SIDE`。
+- 摄像头/按键等附件也用百分比定位（`top: 1.35%`），不要写 px。
+- 边框的颜色用 `linear-gradient` + 内描边 `box-shadow` 模拟金属高光，别追求还原实拍样机。
+
+`probe_bezel.py` 这类测量脚本在本技能里**不存在**（`bezel-registry.json` 已标 `unused-legacy`），
+不要再引用它，也不要为一个「已知答案」去量像素：黑边占比是素材属性，一条 `identify` 就够。
+

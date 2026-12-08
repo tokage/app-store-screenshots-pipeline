@@ -8,3 +8,9 @@ node_modules/
 # resources/template/app-store-screenshots/.gitignore and is intentionally
 # tracked here; it is copied into the user's App project at scaffold time
 # and there excludes src/, public/screenshots/, etc. (see NOTICE / ADR-002).
+
+# 内部评估/迁移记录，不随技能发行
+analysis/
+dist/
+__pycache__/
+*.pyc

@@ -18,6 +18,8 @@
 
 ```bash
 # 1. 整理 + 逐区像素门 + 逐区 asc validate
+# 语言映射默认从导出树目录名自动推导（en→en-US / ja→ja / zh→zh-Hans…）；
+# 未知码会停下来要求 --locale-map，不再默认九语。
 bash scripts/stage_beautified.sh <导出目录> \
   --asc-type IPHONE_67 --size-dir 1320x2868 --per-locale 6 \
   --app-id "$APP" --version "$VER"
@@ -56,6 +58,58 @@ asc screenshots list --app "$APP" --version "$VER"
        --path "fastlane/screenshots-beautified/$loc" --device-type IPHONE_DUO
    done
    ```
+
+### 长跑批量上传：429、token 过期、按区拆进程
+
+三个槽 × 九语言 × 七张 = 189 张，一口气跑完要两小时左右。这一段是那次的实测结论。
+
+**1. 429 是并发打出来的，不是量打出来的。** `asc` 默认 `--concurrency 10`，十几个上传同时在飞，
+几轮之内就开始 429。降到 **2** 之后全程 429 计数为 0：
+
+```bash
+asc screenshots upload … --concurrency 2 --replace --confirm
+```
+
+**2. token 有效期约 20 分钟，这是中断的真正原因。** 表现是跑到后半段所有请求一起变成
+`Authentication credentials are missing or invalid`——不像网络问题，也不像权限问题。
+单个进程跑两小时必挂，所以**不要指望一个进程跑完全部语言**：
+
+```bash
+# 槽位串行、语言各自独立进程：每个进程重建一次 token
+for slot in IPHONE_67 IPAD_PRO_3GEN_129 IPHONE_DUO; do
+  for loc in de en-AU en-GB en-US fr ja pt-BR zh-Hans zh-Hant; do
+    asc screenshots upload --app "$APP" --version "$VER" \
+      --locale "$loc" --path "$OUT/$loc" --device-type "$slot" \
+      --concurrency 2 --replace --confirm
+  done
+done
+```
+
+**3. 凭证必须走环境变量，不要靠 keychain。** 非交互进程读 System Keychain 会弹
+`SecurityAgent` 对话框等人点，命令就永久挂住（30–45s 后仍在等，看起来像网络卡）。绕过：
+
+```bash
+export ASC_KEY_ID=…
+export ASC_ISSUER_ID=…                                   # 缺它只会报 credentials are missing
+export ASC_PRIVATE_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_….p8
+```
+
+**4. 中断后按「语言」补，不要整槽重跑。** 判据是**张数**：某语言只剩 3 张、或仍是旧图，
+就单独重跑那一个语言（`--replace` 只作用于该语言 + 该槽）。成功回执长这样：
+
+```
+7 {COMPLETE: 7}
+```
+
+**5. 验收要比 asset ID，不能只比张数。** 张数相同也可能全是旧图：
+
+```bash
+asc screenshots list --app "$APP" --version "$VER" --json > /tmp/after.json
+# 与上传前快照的 asset id 集合做差：全部变化才算真的换了
+```
+
+顺带一个高频踩点：**`--app` 要填 ASC 的 appId（10 位数字），不是 bundle id 前缀**。
+两者长得像同一个数字家族，填错不报错，只会操作到别的 App 或空集。
 
 ## 二、文案
 

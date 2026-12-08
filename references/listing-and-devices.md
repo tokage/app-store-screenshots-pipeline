@@ -62,7 +62,7 @@
   这一层必须在抓图前定稿：图按 slug 走、文案按 index 走，两边不一致时，
   直到上传完在商店页上才会被发现。
 - `slides[].expect` 是**内容判据**：这一格应该看到什么。收尾时逐格核对（见
-  `per-locale-runbook.md` 的 C1）。尺寸、张数、md5 机器能判，构图和文案机器判不了 ——
+  `acceptance.md` 的内容验收）。尺寸、张数、md5 机器能判，构图和文案机器判不了 ——
   但"看哪几项"必须提前写下来，否则每一轮看的标准都不一样。
   写具体可判的现象（"照片铺满整宽、下半屏是文字卡"），不要写"看起来不错"。
 
@@ -80,6 +80,10 @@
 ```bash
 python3 scripts/preflight_listing.py \
   --listing listing.json --metadata-root asc-metadata --version "$VERSION"
+
+# v2 / asc CLI 原生布局：--metadata-root 指向 asc/metadata（含 version/ 与 app-info/）
+python3 scripts/preflight_listing.py \
+  --listing asc-workspace/listing.json --metadata-root ../asc/metadata --version "$VERSION"
 ```
 
 `exit 1` = 不放行。输出把阻塞项分成两段，因为处置方式不同：
@@ -238,7 +242,7 @@ eval "$(bash scripts/device_profile.sh --export iphone-duo)"   # 得到 DEV_* �
 
 `--prune` 只删**精确属于本档案**的：同名重复档（含 runtime 换代留下的旧档）与
 `<name> Clone N` / `Clone N of <name>` 克隆体。**判据必须是精确匹配不能是子串**
-——档案叫 `ASC-DUO` 时，`VR-ASC-DUO` 与 `ODM-ASC-DUO` 都包含这个子串，按子串删
+——档案叫 `ASC-DUO` 时，`APP1-ASC-DUO` 与 `APP2-ASC-DUO` 都包含这个子串，按子串删
 就是删别人的设备。同规格但名字不同的设备只报不删，列在"属其他项目，本脚本不碰"下。
 
 细节见 `setup-guide.md` 的"设备只创建一次"一节。

@@ -73,6 +73,26 @@ app 容器。确认要接管才加 `--take-over`。需要并行时用 `simctl cl
 合并后：抓图、多语言批次、折叠姿态、ASC 上传与文案全部在这一个仓库里，
 只有一份事实源。`ios-fastlane-screenshots` 留作指向页，不再维护正文。
 
+## 美化模板能改什么
+
+美化工程不再只有五套固定主题。工具栏 **Presets** 内置 8 套整屏配方（Clean Studio、
+Midnight Aurora、Warm Editorial、Bold Pop、Paper & Ink、Tablet Split、Duo Unfolded、
+Watch Focus），按设备与方向过滤；应用时保留文案、截图、文字图层和屏数，只换主题、
+背景、边框与版式。单屏还可以单独覆盖：
+
+- **Background**：纯色、双色渐变、照片/图片，支持焦点、压暗 scrim、Connected 模式下的
+  panorama 跨屏；图片只接受本地 `public/` 路径。
+- **Device frame**：`real` 真实机身 / `solid` 纯色剪影 / `none` 无边框卡片。
+- **+ Device**：第三台以后的设备图层，可各自换截图、边框、透明度、旋转与层级。
+
+模板 `src/` 更新后，其他项目不会自动变。用 `scripts/update_template.py --app-root <app> --confirm`
+升级（先 dry-run），它会把旧补丁应用到新模板、审计、备份并重生成 `TEMPLATE_VERSION`；
+冲突会中止且不改 `editor/src`。然后用 `audit_editor_patch.py --fail-on-drift` 作为新鲜度门。
+详见 [`references/git-boundary.md`](references/git-boundary.md)。
+
+和 shipp 模板的逐项对比、可用度判别、以及哪些能借哪些不能借，见
+[`references/template-comparison.md`](references/template-comparison.md)。
+
 ## 目录
 
 ```
@@ -82,6 +102,10 @@ references/                  按问题域分的细节，遇到问题再翻
 scripts/
   check_environment.py       四态体检
   preflight_listing.py       截图前文案门（缺文案 exit 1，不许开拍）
+  contract.py               项目合同：读取 / 校验 / 只读草稿
+  locale_plan.py            项目语言 → 截图/listing/deck 的语言计划
+  migrate_workspace.py      老项目 → asc-workspace 迁移
+  update_template.py        其他项目升级到最新模板（dry-run / --confirm / 冲突即停）
   device_profile.sh          设备身份唯一出口（JSON → DEV_*）
   init_simulator.sh          设备绑定：复用优先 / UDID 落盘 / --prune 清场
   duo_pose.sh                折叠姿态：展开 → 竖置不转 / 横置只转一次 → 像素校验
@@ -89,9 +113,13 @@ scripts/
   inject_screenshots.py      注入四门
   stage_beautified.sh        导出树 → ASC 上传树
   publish_asc.sh             文案五步 + 回读验收
+  audit_editor_patch.py      补丁能力门：删掉的 export 回不来就 exit 1；--fail-on-drift 强制模板 hash 对齐
+  verify_caption_clearance.py 导出后抽检：标题墨迹 vs 设备顶（防压进截图）
 resources/
   device-profiles.example.json
-  template/app-store-screenshots/   美化工程（Next.js）
+  asc-contract.schema.json / asc-contract*.example.json   项目合同 schema 与示例
+  gitignore/asc-workspace.gitignore                       工作区推荐 git 边界
+  template/app-store-screenshots/   美化工程（Next.js；预设 / 逐屏背景 / 三种边框 / 多设备）
 ```
 
 ## 版权
