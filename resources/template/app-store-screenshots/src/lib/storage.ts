@@ -3,7 +3,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PROJECT_SCHEMA_VERSION, STORAGE_KEY } from "./constants";
 import { DEFAULT_PROJECT } from "./defaults";
 import { coerceLocalized } from "./locale";
-import type { Device, ElementTransform, ProjectState, Slide, TextElement } from "./types";
+import type {
+  Device,
+  DeviceLayer,
+  ElementTransform,
+  FrameStyle,
+  ProjectState,
+  Slide,
+  SlideBackground,
+  TextElement,
+} from "./types";
 
 const HISTORY_LIMIT = 50;
 // Coalesce rapid edits (typing, slider drags) into a single undo step.
@@ -27,6 +36,72 @@ function cleanTransform(value: unknown): ElementTransform | undefined {
     ...(typeof raw.zIndex === "number" && Number.isFinite(raw.zIndex)
       ? { zIndex: raw.zIndex }
       : {}),
+  };
+}
+
+function cleanFrameStyle(value: unknown): FrameStyle | undefined {
+  return value === "real" || value === "solid" || value === "none" ? value : undefined;
+}
+
+function cleanBackground(value: unknown): SlideBackground | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as SlideBackground;
+  const type =
+    raw.type === "theme" ||
+    raw.type === "solid" ||
+    raw.type === "gradient" ||
+    raw.type === "image"
+      ? raw.type
+      : undefined;
+  const next: SlideBackground = {};
+  if (type) next.type = type;
+  if (typeof raw.color === "string") next.color = raw.color;
+  if (
+    Array.isArray(raw.gradient) &&
+    raw.gradient.length === 2 &&
+    raw.gradient.every((c) => typeof c === "string")
+  ) {
+    next.gradient = [raw.gradient[0], raw.gradient[1]];
+  }
+  if (typeof raw.gradientAngle === "number" && Number.isFinite(raw.gradientAngle)) {
+    next.gradientAngle = raw.gradientAngle;
+  }
+  if (typeof raw.image === "string") next.image = raw.image;
+  for (const key of ["imagePositionX", "imagePositionY"] as const) {
+    const n = raw[key];
+    if (typeof n === "number" && Number.isFinite(n)) next[key] = Math.max(0, Math.min(100, n));
+  }
+  if (typeof raw.panorama === "boolean") next.panorama = raw.panorama;
+  if (
+    raw.overlay === "none" ||
+    raw.overlay === "dark" ||
+    raw.overlay === "light" ||
+    raw.overlay === "bottom" ||
+    raw.overlay === "top"
+  ) {
+    next.overlay = raw.overlay;
+  }
+  if (typeof raw.blobs === "boolean") next.blobs = raw.blobs;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function cleanDeviceLayer(value: unknown): DeviceLayer | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Partial<DeviceLayer>;
+  if (typeof raw.id !== "string" || !raw.id.trim()) return undefined;
+  const transform = cleanTransform(raw.transform);
+  if (!transform) return undefined;
+  const frameStyle = cleanFrameStyle(raw.frameStyle);
+  const opacity =
+    typeof raw.opacity === "number" && Number.isFinite(raw.opacity)
+      ? Math.max(0, Math.min(1, raw.opacity))
+      : undefined;
+  return {
+    id: raw.id,
+    screenshot: coerceLocalized(raw.screenshot as unknown),
+    transform,
+    ...(frameStyle ? { frameStyle } : {}),
+    ...(opacity !== undefined ? { opacity } : {}),
   };
 }
 
@@ -66,6 +141,11 @@ function migrateSlide(slide: Slide): Slide {
   const textElements = Array.isArray(slide.textElements)
     ? slide.textElements.map(cleanTextElement).filter((t): t is TextElement => !!t)
     : undefined;
+  const background = cleanBackground(slide.background);
+  const frameStyle = cleanFrameStyle(slide.frameStyle);
+  const extraDevices = Array.isArray(slide.extraDevices)
+    ? slide.extraDevices.map(cleanDeviceLayer).filter((layer): layer is DeviceLayer => !!layer)
+    : undefined;
 
   return {
     ...slide,
@@ -75,8 +155,15 @@ function migrateSlide(slide: Slide): Slide {
     ...(typeof slide.screenshotSecondary !== "undefined"
       ? { screenshotSecondary: coerceLocalized(slide.screenshotSecondary as unknown) }
       : {}),
+    ...(background ? { background } : { background: undefined }),
+    ...(frameStyle ? { frameStyle } : { frameStyle: undefined }),
+    ...(slide.captionAlign === "left" || slide.captionAlign === "center"
+      ? { captionAlign: slide.captionAlign }
+      : {}),
+    ...(typeof slide.frameColor === "string" ? { frameColor: slide.frameColor } : {}),
     ...(transforms && Object.keys(transforms).length > 0 ? { transforms } : { transforms: undefined }),
     ...(textElements && textElements.length > 0 ? { textElements } : { textElements: undefined }),
+    ...(extraDevices && extraDevices.length > 0 ? { extraDevices } : { extraDevices: undefined }),
   };
 }
 

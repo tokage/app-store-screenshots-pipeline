@@ -5,8 +5,10 @@ import { RotateCw } from "lucide-react";
 import type {
   BuiltInElementId,
   Device,
+  DeviceLayer,
   ElementId,
   ElementTransform,
+  FrameStyle,
   Orientation,
   SelectedElement,
   Slide,
@@ -14,12 +16,13 @@ import type {
   Theme,
 } from "@/lib/types";
 import {
-  CANVAS,
   DUO_RATIO,
   IPAD_RATIO,
   MK_RATIO,
   WATCH_RATIO,
+  canvasSize,
   duoW,
+  frameAspectFor,
   ipadW,
   phoneW,
   phoneWSmall,
@@ -27,9 +30,15 @@ import {
   tabletPW,
   watchW,
 } from "@/lib/constants";
-import { toTextElementId } from "@/lib/elements";
+import {
+  extraDeviceKey,
+  isExtraDeviceId,
+  toExtraDeviceId,
+  toTextElementId,
+} from "@/lib/elements";
 import { img } from "@/lib/image-cache";
 import { pickScreenshot, pickText } from "@/lib/locale";
+import { Blob, SlideBackground, shade } from "./slide-background";
 import {
   AndroidPhone,
   AndroidTabletL,
@@ -48,25 +57,12 @@ type FrameComp = React.ComponentType<{
 }>;
 
 export function getCanvas(device: Device, orientation: Orientation) {
-  const c = CANVAS[device];
-  if ((device === "android-7" || device === "android-10") && orientation === "landscape") {
-    return { cW: c.wL!, cH: c.hL! };
-  }
-  return { cW: c.w, cH: c.h };
+  return canvasSize(device, orientation);
 }
 
 // Aspect ratio (w/h) of each device frame — must match device-frames.tsx
 function getFrameAspect(device: Device, orientation: Orientation) {
-  switch (device) {
-    case "iphone":      return MK_RATIO;
-    case "iphone-duo":  return DUO_RATIO;
-    case "watch-45mm":  return WATCH_RATIO;
-    case "android":     return 9 / 19.5;
-    case "ipad":        return IPAD_RATIO;
-    case "android-7":
-    case "android-10":  return orientation === "landscape" ? 8 / 5 : 5 / 8;
-    default:            return 1;
-  }
+  return frameAspectFor(device, orientation);
 }
 
 export function getFrameForDevice(device: Device, orientation: Orientation): {
@@ -235,6 +231,8 @@ function Caption({
   align = "center",
   inverted,
   onFocus,
+  maxHeight,
+  boxWidth,
 }: {
   cW: number;
   cH: number;
@@ -246,104 +244,143 @@ function Caption({
   align?: "center" | "left";
   inverted?: boolean;
   onFocus?: () => void;
+  /** 标题框可用高度（画布像素）。用于标题自适应缩小，避免压到设备。 */
+  maxHeight?: number;
+  /** 标题框宽度（画布像素）。显式给定，测量折行时不依赖父容器（Rnd）尺寸就绪时机。 */
+  boxWidth?: number;
 }) {
   const fg = inverted ? theme.fgAlt : theme.fg;
   const accent = theme.accent;
   // Scale typography off the *shorter* dimension so landscape layouts don't
   // produce headlines so tall they overlap the device frame.
   const unit = Math.min(cW, cH);
+  const headlineValue = pickText(slide.headline, locale);
+
+  // 标题自适应：长文案（尤其西文）在固定高度的 caption 框内会折成多行，
+  // 溢出框体后因 caption 的 z-index(4) 高于 device(3) 会盖到截图上。
+  // 做法：在整个布局盒上挂一个 CSS 变量 --cap（= unit × 字号系数），
+  // 所有字号/行距/间距都用 calc(var(--cap) × k) 表达；测量时只改这个变量，
+  // 强同步 layout 读高度 → 一次 layout 内跑完二分，不依赖帧序。
+  // ⛔ 不能用 transform: scale —— 导出走 modern-screenshot 克隆 DOM，缩放会丢，
+  //    屏幕上看已缩小、成品仍是原尺寸并压住设备。
+  // ⛔ 也不能只在首帧量一次 —— 首帧布局/字体未稳定，量偏小会被误判「放得下」。
+  const avail = maxHeight && maxHeight > 0 ? maxHeight : cH * 0.28;
+  const [fontRev, setFontRev] = React.useState(0);
+  const [fitScale, setFitScale] = React.useState(1);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const fonts =
+      typeof document !== "undefined"
+        ? (document as unknown as { fonts?: { ready?: Promise<unknown> } }).fonts
+        : undefined;
+    fonts?.ready?.then(() => setFontRev((r) => r + 1));
+  }, []);
+  React.useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    el.setAttribute("data-fit-max", String(Math.round(avail)));
+    el.setAttribute("data-fit-unit", String(Math.round(unit)));
+    setFitScale(fitCaptionEl(el));
+    // 首帧量到的可能是塌缩中的布局（字体/容器未就绪），下一帧补一次
+    const raf = requestAnimationFrame(() => {
+      if (contentRef.current) setFitScale(fitCaptionEl(contentRef.current));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [headlineValue, locale, unit, avail, boxWidth, fontRev]);
+
+  /** 以 --cap 为基准的字号/间距：k 是相对 unit 的系数 */
+  const k = (x: number) => `calc(var(--cap) * ${x})`;
+
   return (
-    <div style={{ textAlign: align, position: "relative", width: "100%" }}>
-      <EditableText
-        value={pickText(slide.label, locale)}
-        editable={editable}
-        onChange={edit?.onLabelChange}
-        onFocus={onFocus}
-        placeholder="LABEL"
+    <div style={{ textAlign: align, position: "relative", width: boxWidth ?? "100%" }}>
+      <div
+        ref={contentRef}
+        data-fit={fitScale.toFixed(3)}
+        data-fit-max={Math.round(avail)}
+        data-fit-unit={Math.round(unit)}
         style={{
-          fontSize: unit * 0.028,
-          fontWeight: 600,
-          letterSpacing: unit * 0.0015,
-          color: accent,
-          textTransform: "uppercase",
-          marginBottom: unit * 0.018,
-          minHeight: unit * 0.03,
+          width: "100%",
+          ...({ "--cap": `${unit * fitScale}px` } as React.CSSProperties),
         }}
-      />
-      <EditableText
-        value={pickText(slide.headline, locale)}
-        editable={editable}
-        multiline
-        onChange={edit?.onHeadlineChange}
-        onFocus={onFocus}
-        placeholder="Headline goes here"
-        style={{
-          fontSize: unit * 0.092,
-          fontWeight: 700,
-          lineHeight: 0.96,
-          letterSpacing: -unit * 0.001,
-          color: fg,
-        }}
-      />
+      >
+        <EditableText
+          value={pickText(slide.label, locale)}
+          editable={editable}
+          onChange={edit?.onLabelChange}
+          onFocus={onFocus}
+          placeholder="LABEL"
+          style={{
+            fontSize: k(0.028),
+            fontWeight: 600,
+            letterSpacing: k(0.0015),
+            color: accent,
+            textTransform: "uppercase",
+            marginBottom: k(0.018),
+            minHeight: k(0.03),
+          }}
+        />
+        <EditableText
+          value={headlineValue}
+          editable={editable}
+          multiline
+          onChange={edit?.onHeadlineChange}
+          onFocus={onFocus}
+          placeholder="Headline goes here"
+          style={{
+            fontSize: k(0.092),
+            fontWeight: 700,
+            lineHeight: 0.96,
+            letterSpacing: k(-0.001),
+            color: fg,
+          }}
+        />
+      </div>
     </div>
   );
 }
 
-// ---------- Background ----------
-
-function backgroundFor(theme: Theme, inverted?: boolean) {
-  if (inverted) {
-    return `linear-gradient(160deg, ${theme.bgAlt} 0%, ${shade(theme.bgAlt, -8)} 100%)`;
+/**
+ * 标题自适应核心：只改 --cap（所有字号都是 calc(var(--cap) × k)），
+ * 用二分求出「放得下的最大字号」，并把结果留在行内样式上。
+ * 预览与导出共用这一份算法，保证屏幕所见 = 导出所得。
+ */
+export function fitCaptionEl(el: HTMLElement): number {
+  const avail = Number(el.getAttribute("data-fit-max") || 0);
+  const base = Number(el.getAttribute("data-fit-unit") || 0);
+  if (!(avail > 0) || !(base > 0)) return 1;
+  const boxW = el.parentElement?.getBoundingClientRect().width || 0;
+  const probe = (s: number) => {
+    el.style.setProperty("--cap", `${base * s}px`);
+    el.style.maxWidth = boxW ? `${Math.floor(boxW * 0.98)}px` : "";
+    return el.getBoundingClientRect().height;
+  };
+  let best = 1;
+  if (probe(1) > avail) {
+    let lo = 0.3;
+    let hi = 1;
+    best = 0.3;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if (probe(mid) <= avail) {
+        best = mid;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+      if (hi - lo < 0.01) break;
+    }
   }
-  return `linear-gradient(160deg, ${theme.bg} 0%, ${shade(theme.bg, -6)} 100%)`;
+  el.style.maxWidth = "";
+  el.style.setProperty("--cap", `${base * best}px`);
+  el.setAttribute("data-fit", best.toFixed(3));
+  return best;
 }
 
-function shade(hex: string, percent: number) {
-  const c = hex.replace("#", "");
-  const num = parseInt(c.length === 3 ? c.split("").map((x) => x + x).join("") : c, 16);
-  let r = (num >> 16) & 0xff;
-  let g = (num >> 8) & 0xff;
-  let b = num & 0xff;
-  const amt = Math.round((255 * percent) / 100);
-  r = Math.max(0, Math.min(255, r + amt));
-  g = Math.max(0, Math.min(255, g + amt));
-  b = Math.max(0, Math.min(255, b + amt));
-  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
-}
-
-// ---------- Decorative blob ----------
-
-function Blob({
-  cW,
-  color,
-  x,
-  y,
-  size,
-  opacity = 0.4,
-}: {
-  cW: number;
-  color: string;
-  x: number;
-  y: number;
-  size: number;
-  opacity?: number;
-}) {
-  return (
-    <div
-      style={{
-        position: "absolute",
-        left: `${x}%`,
-        top: `${y}%`,
-        width: `${size}%`,
-        aspectRatio: "1 / 1",
-        background: color,
-        borderRadius: "50%",
-        filter: `blur(${cW * 0.06}px)`,
-        opacity,
-        pointerEvents: "none",
-      }}
-    />
-  );
+/** 对整个节点内所有标题跑一遍自适应（导出前调用）。 */
+export function fitCaptionsIn(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("[data-fit-max]").forEach((el) => {
+    fitCaptionEl(el);
+  });
 }
 
 // ---------- Default element rects per layout ----------
@@ -457,12 +494,16 @@ function rectFor(
   const def = defaults[id];
   if (!def && !saved) return undefined;
   if (!saved) return def;
+  const align =
+    id === "caption"
+      ? slide.captionAlign ?? (def as { align?: "center" | "left" } | undefined)?.align
+      : (def as { align?: "center" | "left" } | undefined)?.align;
   return {
     x: saved.x,
     y: saved.y,
     width: saved.width,
     height: saved.height,
-    align: (def as { align?: "center" | "left" } | undefined)?.align,
+    align,
   };
 }
 
@@ -486,6 +527,10 @@ export function getElementTransform(
     const textId = id.slice("text:".length);
     const textElement = slide.textElements?.find((element) => element.id === textId);
     return textElement?.transform;
+  }
+  if (isExtraDeviceId(id)) {
+    const layer = slide.extraDevices?.find((item) => item.id === extraDeviceKey(id));
+    return layer?.transform;
   }
   const { defaults } = getSlideGeometry(slide, device, orientation);
   const rect = rectFor(id as BuiltInElementId, slide, defaults);
@@ -556,7 +601,15 @@ export function SlideCanvas({
         overflow: "hidden",
       }}
     >
-      <SlideBackground slide={slide} cW={cW} cH={cH} theme={theme} />
+      <SlideBackground
+        slide={slide}
+        cW={cW}
+        cH={cH}
+        theme={theme}
+        screenX={0}
+        totalW={cW}
+        panoramaAllowed={false}
+      />
       <SlideElements
         slide={slide}
         device={device}
@@ -662,7 +715,15 @@ export function DeckCanvas({
               overflow: "hidden",
             }}
           >
-            <SlideBackground slide={slide} cW={cW} cH={cH} theme={theme} />
+            <SlideBackground
+              slide={slide}
+              cW={cW}
+              cH={cH}
+              theme={theme}
+              screenX={connectedCanvas ? index * cW : 0}
+              totalW={connectedCanvas ? totalW : cW}
+              panoramaAllowed={connectedCanvas}
+            />
             {showGuides && <ScreenGuide cW={cW} cH={cH} index={index} active={active} />}
           </div>
         );
@@ -721,34 +782,6 @@ export function DeckCanvas({
           </div>
         );
       })}
-    </div>
-  );
-}
-
-function SlideBackground({
-  slide,
-  cW,
-  cH,
-  theme,
-}: {
-  slide: Slide;
-  cW: number;
-  cH: number;
-  theme: Theme;
-}) {
-  const inverted = !!slide.inverted;
-  return (
-    <div
-      style={{
-        position: "absolute",
-        inset: 0,
-        overflow: "hidden",
-        background: backgroundFor(theme, inverted),
-        color: inverted ? theme.fgAlt : theme.fg,
-      }}
-    >
-      <Blob cW={cW} color={theme.accent} x={-15} y={-10} size={55} opacity={inverted ? 0.25 : 0.32} />
-      <Blob cW={cW} color={theme.accent} x={70} y={75} size={45} opacity={inverted ? 0.18 : 0.25} />
     </div>
   );
 }
@@ -888,6 +921,94 @@ function FeatureGraphicCanvas({
   );
 }
 
+/**
+ * Renders the screenshot with the requested chrome. `real` delegates to the
+ * device-frames components; `solid` and `none` are same-aspect approximations
+ * built from CSS so every device gains the two extra looks without a new PNG.
+ */
+function DeviceVisual({
+  Frame,
+  src,
+  frameStyle,
+  frameColor,
+  hideEmpty,
+  style,
+}: {
+  Frame: FrameComp;
+  src: string;
+  frameStyle: FrameStyle;
+  frameColor?: string;
+  hideEmpty?: boolean;
+  style?: React.CSSProperties;
+}) {
+  if (frameStyle === "real") {
+    return <Frame src={src} hideEmpty={hideEmpty} style={{ width: "100%", height: "100%", ...style }} />;
+  }
+  const resolved = img(src);
+  const solid = frameStyle === "solid";
+  const radius = solid ? "9% / 4.5%" : "6% / 3%";
+  const fill = solid ? frameColor || "#1f1f23" : "#111";
+  return (
+    <div
+      style={{
+        position: "relative",
+        width: "100%",
+        height: "100%",
+        borderRadius: radius,
+        background: solid ? fill : "transparent",
+        overflow: "hidden",
+        boxShadow: solid
+          ? "inset 0 0 0 1px rgba(255,255,255,0.10), 0 12px 44px rgba(0,0,0,0.38)"
+          : "0 12px 44px rgba(0,0,0,0.32)",
+        ...style,
+      }}
+    >
+      <div
+        style={{
+          position: "absolute",
+          inset: solid ? "2.2% 2.8%" : 0,
+          borderRadius: solid ? "7% / 3.4%" : radius,
+          overflow: "hidden",
+          background: fill,
+          boxShadow: solid ? "inset 0 0 0 1px rgba(0,0,0,0.35)" : undefined,
+        }}
+      >
+        {resolved ? (
+          <img
+            src={resolved}
+            alt=""
+            draggable={false}
+            style={{
+              display: "block",
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "top",
+            }}
+          />
+        ) : hideEmpty ? null : (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: "100%",
+              height: "100%",
+              padding: "6%",
+              textAlign: "center",
+              color: "rgba(255,255,255,0.42)",
+              background: "linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 100%)",
+              fontSize: "min(3vw, 18px)",
+            }}
+          >
+            Drop a screenshot here
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SlideElements({
   slide,
   device,
@@ -923,6 +1044,7 @@ function SlideElements({
   const screenshotSecondary = pickScreenshot(slide.screenshotSecondary, locale);
   const { cW, cH, Frame, frameAspect, defaults } = getSlideGeometry(slide, device, orientation);
   const inverted = !!slide.inverted;
+  const frameStyle = slide.frameStyle ?? "real";
   const captionRect = rectFor("caption", slide, defaults);
   const deviceRect = rectFor("device", slide, defaults);
   const secondaryRect = rectFor("deviceSecondary", slide, defaults);
@@ -940,6 +1062,21 @@ function SlideElements({
     const saved = slide.transforms?.caption;
     const rotation = saved?.rotation ?? 0;
     const zIndex = saved?.zIndex ?? 4;
+    // 标题实际可用高度 = min(框高, 设备顶 - 标题顶 - 留白)。
+    // device-bottom 布局里标题框底边（0.08+0.28=0.36cH）本就压在设备顶（约 0.26cH）之上，
+    // 只按框高自适应仍会把最后一行写进截图区域，所以必须以设备顶为硬边界。
+    // 只在标题与设备横向重叠时才算这条边界（split-landscape 之类左右并排不受此限）。
+    const captionMaxH = (() => {
+      const horizontalOverlap =
+        !!deviceRect &&
+        captionRect.x < deviceRect.x + deviceRect.width &&
+        deviceRect.x < captionRect.x + captionRect.width;
+      if (deviceRect && horizontalOverlap && deviceRect.y > captionRect.y) {
+        const room = deviceRect.y - captionRect.y - cH * 0.02;
+        return Math.max(cH * 0.12, Math.min(captionRect.height, room));
+      }
+      return captionRect.height;
+    })();
     const inner = (
       <Caption
         cW={cW}
@@ -951,6 +1088,8 @@ function SlideElements({
         edit={edit}
         align={captionRect.align || "center"}
         inverted={inverted}
+        maxHeight={captionMaxH}
+        boxWidth={captionRect.width}
         onFocus={() => edit?.onSelectElement?.("caption")}
       />
     );
@@ -984,7 +1123,12 @@ function SlideElements({
     );
   }
 
-  function renderDevice(id: "device" | "deviceSecondary", rect: Rect, src: string, extraStyle?: React.CSSProperties) {
+  function renderDevice(
+    id: "device" | "deviceSecondary",
+    rect: Rect,
+    src: string,
+    extraStyle?: React.CSSProperties,
+  ) {
     const saved = slide.transforms?.[id];
     const rotation = saved?.rotation ?? 0;
     const zIndex = saved?.zIndex ?? (id === "deviceSecondary" ? 2 : 3);
@@ -1012,10 +1156,57 @@ function SlideElements({
         selected={selectedElementId === id}
         onSelect={() => edit?.onSelectElement?.(id)}
       >
-        <Frame
+        <DeviceVisual
+          Frame={Frame}
           src={src}
+          frameStyle={frameStyle}
+          frameColor={slide.frameColor}
           hideEmpty={hideEmpty}
-          style={{ width: "100%", height: "100%", ...extraStyle }}
+          style={extraStyle}
+        />
+      </Movable>
+    );
+  }
+
+  function renderExtraDevice(layer: DeviceLayer, index: number) {
+    const id = toExtraDeviceId(layer.id);
+    const rect = layer.transform;
+    const rotation = rect.rotation ?? 0;
+    const zIndex = rect.zIndex ?? 2 + index * 0.1;
+    const layerFrame = layer.frameStyle ?? frameStyle;
+    const src = pickScreenshot(layer.screenshot, locale) || screenshot;
+    return (
+      <Movable
+        key={layer.id}
+        rect={toGlobal(rect)}
+        boundsW={boundsW}
+        boundsH={boundsH}
+        editable={editable}
+        previewScale={previewScale}
+        rotation={rotation}
+        onChange={(t) =>
+          edit?.onElementChange?.(
+            id,
+            toLocal({
+              ...t,
+              rotation: t.rotation ?? rotation,
+              zIndex: t.zIndex ?? zIndex,
+            }),
+          )
+        }
+        lockAspectRatio={frameAspect}
+        zIndex={zIndex}
+        allowOverflow
+        selected={selectedElementId === id}
+        onSelect={() => edit?.onSelectElement?.(id)}
+      >
+        <DeviceVisual
+          Frame={Frame}
+          src={src}
+          frameStyle={layerFrame}
+          frameColor={slide.frameColor}
+          hideEmpty={hideEmpty}
+          style={{ opacity: layer.opacity ?? 1 }}
         />
       </Movable>
     );
@@ -1090,6 +1281,7 @@ function SlideElements({
 
   return (
     <>
+      {(slide.extraDevices || []).map(renderExtraDevice)}
       {secondaryRect &&
         renderDevice(
           "deviceSecondary",

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="2796" viewBox="0 0 1290 2796">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#060917"/>
+      <stop offset="0.55" stop-color="#0B1024"/>
+      <stop offset="1" stop-color="#03050D"/>
+    </linearGradient>
+    <radialGradient id="violet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0.78"/>
+      <stop offset="0.6" stop-color="#5B3FE0" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#5B3FE0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="teal" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#2BD9C4" stop-opacity="0.55"/>
+      <stop offset="0.65" stop-color="#18A999" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#18A999" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rose" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FF7AB6" stop-opacity="0.42"/>
+      <stop offset="0.7" stop-color="#FF7AB6" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#FF7AB6" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="90"/>
+    </filter>
+  </defs>
+  <rect width="1290" height="2796" fill="url(#base)"/>
+  <g filter="url(#soft)">
+    <ellipse cx="980" cy="520" rx="620" ry="720" fill="url(#violet)"/>
+    <ellipse cx="260" cy="1120" rx="560" ry="640" fill="url(#teal)"/>
+    <ellipse cx="820" cy="2180" rx="640" ry="560" fill="url(#rose)"/>
+    <ellipse cx="1140" cy="1500" rx="420" ry="620" fill="url(#violet)" opacity="0.6"/>
+  </g>
+  <g opacity="0.16">
+    <circle cx="1080" cy="310" r="2.2" fill="#fff"/>
+    <circle cx="220" cy="240" r="1.6" fill="#fff"/>
+    <circle cx="760" cy="180" r="1.2" fill="#fff"/>
+    <circle cx="420" cy="620" r="1.4" fill="#fff"/>
+    <circle cx="1180" cy="880" r="1.2" fill="#fff"/>
+    <circle cx="140" cy="1620" r="1.6" fill="#fff"/>
+    <circle cx="960" cy="2460" r="1.8" fill="#fff"/>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { IPAD_SCREEN, PHONE_SCREEN, WATCH_SCREEN } from "@/lib/constants";
+import { PHONE_SCREEN, WATCH_SCREEN } from "@/lib/constants";
 import { img } from "@/lib/image-cache";
 
 type FrameProps = {
@@ -221,37 +221,65 @@ export function AndroidTabletL({ src, alt = "", style, hideEmpty }: FrameProps) 
 
 export function IPad({ src, alt = "", style, hideEmpty }: FrameProps) {
   const resolved = img(src);
+  // 细边框现代 iPad：屏幕几乎铺满，仅留约 4% 侧边 / 3.2% 上下深色边框。
+  // ⛔ 不要退回 ipad-mockup.png：那份实拍样机屏幕四周各 146px（≈8.2% 黑边，
+  //    iPhone 样机只有 5.1%），加框后边框明显过宽、视觉上挤压截图。
+  //    此刻与 Duo 同一思路用 CSS 画，边框宽度才可控；设备外形比例仍是
+  //    1780×2550（与原样机一致），所以既有布局/坐标不受影响。
+  const SIDE = 4;   // 左右边框占宽百分比（单侧）
+  const TOP = 3.2;  // 上下边框占高百分比（单侧）
   return (
     <div style={{ position: "relative", aspectRatio: "1780 / 2550", ...style }}>
-      <img
-        src={img("/ipad-mockup.png")}
-        alt=""
-        style={{ display: "block", width: "100%", height: "100%" }}
-        draggable={false}
-      />
       <div
         style={{
           position: "absolute",
-          zIndex: 10,
-          overflow: "hidden",
-          left: `${IPAD_SCREEN.L}%`,
-          top: `${IPAD_SCREEN.T}%`,
-          width: `${IPAD_SCREEN.W}%`,
-          height: `${IPAD_SCREEN.H}%`,
-          borderRadius: `${IPAD_SCREEN.RX}% / ${IPAD_SCREEN.RY}%`,
-          background: "#000",
+          inset: 0,
+          borderRadius: "4.8% / 3.4%",
+          background: "linear-gradient(155deg, #404044 0%, #232327 42%, #121215 100%)",
+          boxShadow:
+            "inset 0 0 0 1px rgba(255,255,255,0.10), inset 0 1px 0 rgba(255,255,255,0.20), 0 16px 54px rgba(0,0,0,0.42), 0 3px 12px rgba(0,0,0,0.30)",
         }}
       >
-        {resolved ? (
-          <img
-            src={resolved}
-            alt={alt}
-            style={{ display: "block", width: "100%", height: "100%", objectFit: "cover", objectPosition: "top" }}
-            draggable={false}
-          />
-        ) : hideEmpty ? null : (
-          <EmptySlot />
-        )}
+        {/* 前置摄像头：落在细边框内，顶部居中 */}
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            top: "1.35%",
+            left: "50%",
+            transform: "translateX(-50%)",
+            width: "1.05%",
+            height: "0.74%",
+            borderRadius: "50%",
+            background: "#0a0a0c",
+            boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.07)",
+          }}
+        />
+        {/* 屏幕 */}
+        <div
+          style={{
+            position: "absolute",
+            left: `${SIDE}%`,
+            top: `${TOP}%`,
+            width: `${100 - 2 * SIDE}%`,
+            height: `${100 - 2 * TOP}%`,
+            borderRadius: "3.3% / 2.3%",
+            overflow: "hidden",
+            background: "#000",
+            boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.05)",
+          }}
+        >
+          {resolved ? (
+            <img
+              src={resolved}
+              alt={alt}
+              style={{ display: "block", width: "100%", height: "100%", objectFit: "cover", objectPosition: "top" }}
+              draggable={false}
+            />
+          ) : hideEmpty ? null : (
+            <EmptySlot />
+          )}
+        </div>
       </div>
     </div>
   );

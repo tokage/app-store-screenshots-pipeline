@@ -1,6 +1,14 @@
 "use client";
 import * as React from "react";
-import { AlertTriangle, Check, Cloud, Download, UnfoldHorizontal, RotateCcw } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Cloud,
+  Download,
+  LayoutTemplate,
+  RotateCcw,
+  UnfoldHorizontal,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -39,6 +47,7 @@ type Props = {
   orientation: Orientation;
   setOrientation: (v: Orientation) => void;
   onExport: (sizeKey?: string) => void;
+  onOpenPresets: () => void;
   onResetAll: () => void;
   onResetDevice: () => void;
   exportSizes: ExportSize[];
@@ -98,6 +107,19 @@ export function Toolbar(props: Props) {
       >
         <UnfoldHorizontal className="h-3.5 w-3.5" />
         {props.connectedCanvas ? "Connected" : "Isolated"}
+      </Button>
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-8 gap-1.5 px-2 text-xs"
+        onClick={props.onOpenPresets}
+        disabled={props.busy}
+        title="Browse layout presets"
+      >
+        <LayoutTemplate className="h-3.5 w-3.5" />
+        Presets
       </Button>
 
       <span aria-hidden className="mx-1 h-5 w-px bg-border" />

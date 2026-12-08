@@ -24,25 +24,31 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { LAYOUT_HINT, LAYOUT_LABEL } from "@/lib/constants";
+import { FRAME_STYLE_LABEL, LAYOUT_HINT, LAYOUT_LABEL, frameAspectFor } from "@/lib/constants";
 import { nid } from "@/lib/defaults";
 import {
+  extraDeviceKey,
   isBuiltInElementId,
+  isExtraDeviceId,
   isTextElementId,
   textElementKey,
+  toExtraDeviceId,
   toTextElementId,
 } from "@/lib/elements";
 import { pickScreenshot, pickText, writeLocalized } from "@/lib/locale";
 import type {
   BuiltInElementId,
   Device,
+  DeviceLayer,
   ElementId,
   ElementTransform,
+  FrameStyle,
   Orientation,
   Slide,
   SlideLayout,
   TextElement,
 } from "@/lib/types";
+import { BackgroundPanel } from "./background-panel";
 import { ScreenshotPicker } from "./screenshot-picker";
 import { getCanvas, getElementTransform } from "./slide-canvas";
 
@@ -52,7 +58,9 @@ type Props = {
   orientation: Orientation;
   locale: string;
   selectedElementId: ElementId | null;
+  connectedCanvas?: boolean;
   onChange: (patch: Partial<Slide>) => void;
+  onChangeAll?: (patch: Partial<Slide>) => void;
   onSelectElement: (id: ElementId | null) => void;
 };
 
@@ -68,7 +76,9 @@ export function Inspector({
   orientation,
   locale,
   selectedElementId,
+  connectedCanvas = false,
   onChange,
+  onChangeAll,
   onSelectElement,
 }: Props) {
   const isFeatureGraphic = device === "feature-graphic" || slide.layout === "feature-graphic";
@@ -191,6 +201,78 @@ export function Inspector({
           </div>
         )}
 
+        {!isFeatureGraphic && !isNoDevice && (
+          <div className="space-y-1.5">
+            <Label className="text-xs">Device frame</Label>
+            <Select
+              value={slide.frameStyle ?? "real"}
+              onValueChange={(v) => onChange({ frameStyle: v as FrameStyle })}
+            >
+              <SelectTrigger className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(Object.keys(FRAME_STYLE_LABEL) as FrameStyle[]).map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {FRAME_STYLE_LABEL[value]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {slide.frameStyle === "solid" && (
+              <div className="flex items-center gap-2">
+                <Input
+                  type="color"
+                  value={slide.frameColor || "#1f1f23"}
+                  onChange={(e) => onChange({ frameColor: e.target.value })}
+                  className="h-8 w-12 p-1"
+                  aria-label="Solid frame color"
+                />
+                <Input
+                  value={slide.frameColor || "#1f1f23"}
+                  onChange={(e) => onChange({ frameColor: e.target.value })}
+                  className="h-8 font-mono text-xs"
+                  aria-label="Solid frame color hex"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {!isFeatureGraphic && (
+          <div className="space-y-1.5">
+            <Label className="text-xs">Caption alignment</Label>
+            <Select
+              value={slide.captionAlign ?? "auto"}
+              onValueChange={(v) =>
+                onChange({
+                  captionAlign:
+                    v === "auto" ? undefined : (v as "left" | "center"),
+                })
+              }
+            >
+              <SelectTrigger className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">Auto (follow layout)</SelectItem>
+                <SelectItem value="left">Left</SelectItem>
+                <SelectItem value="center">Center</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
+        {!isFeatureGraphic && (
+          <BackgroundPanel
+            slide={slide}
+            locale={locale}
+            connectedCanvas={connectedCanvas}
+            onChange={onChange}
+            onChangeAll={onChangeAll}
+          />
+        )}
+
         {!isFeatureGraphic && (
           <ElementTransformControls
             slide={slide}
@@ -233,6 +315,7 @@ function ElementTransformControls({
   const present: ElementId[] = ["caption"];
   if (slide.layout !== "no-device") present.push("device");
   if (slide.layout === "two-devices") present.push("deviceSecondary");
+  for (const layer of slide.extraDevices || []) present.push(toExtraDeviceId(layer.id));
   for (const element of slide.textElements || []) present.push(toTextElementId(element.id));
 
   const transforms = slide.transforms || {};
@@ -245,6 +328,10 @@ function ElementTransformControls({
     activeId && isTextElementId(activeId)
       ? slide.textElements?.find((element) => element.id === textElementKey(activeId))
       : null;
+  const activeExtraDevice =
+    activeId && isExtraDeviceId(activeId)
+      ? slide.extraDevices?.find((layer) => layer.id === extraDeviceKey(activeId))
+      : undefined;
 
   function getTransform(id: ElementId) {
     return getElementTransform(slide, device, orientation, id);
@@ -260,6 +347,17 @@ function ElementTransformControls({
           element.id === textId
             ? { ...element, transform: { ...element.transform, ...patch } }
             : element,
+        ),
+      });
+      return;
+    }
+    if (isExtraDeviceId(id)) {
+      const layerId = extraDeviceKey(id);
+      onChange({
+        extraDevices: (slide.extraDevices || []).map((layer) =>
+          layer.id === layerId
+            ? { ...layer, transform: { ...layer.transform, ...patch } }
+            : layer,
         ),
       });
       return;
@@ -288,6 +386,46 @@ function ElementTransformControls({
       textElements: nextTextElements.length > 0 ? nextTextElements : undefined,
     });
     onSelectElement(null);
+  }
+
+  function patchExtraDevice(layerId: string, patch: Partial<DeviceLayer>) {
+    onChange({
+      extraDevices: (slide.extraDevices || []).map((layer) =>
+        layer.id === layerId ? { ...layer, ...patch } : layer,
+      ),
+    });
+  }
+
+  function deleteExtraDevice(layer: DeviceLayer) {
+    const next = (slide.extraDevices || []).filter((item) => item.id !== layer.id);
+    onChange({ extraDevices: next.length > 0 ? next : undefined });
+    onSelectElement(null);
+  }
+
+  function addDeviceLayer() {
+    const { cW, cH } = getCanvas(device, orientation);
+    const aspect = frameAspectFor(device, orientation);
+    const base = getTransform("device");
+    const width = (base?.width ?? cW * 0.56) * 0.78;
+    const height = width / (aspect || 0.5);
+    const id = nid();
+    const layer: DeviceLayer = {
+      id,
+      // Empty -> renderer falls back to the primary screenshot, so a new layer
+      // is useful immediately and still exports without a second upload.
+      screenshot: {},
+      transform: {
+        x: (base?.x ?? cW * 0.16) + cW * 0.08,
+        y: (base?.y ?? cH * 0.16) + cH * 0.05,
+        width,
+        height,
+        rotation: base?.rotation ?? 0,
+        zIndex: 2,
+      },
+      opacity: 0.92,
+    };
+    onChange({ extraDevices: [...(slide.extraDevices || []), layer] });
+    onSelectElement(toExtraDeviceId(id));
   }
 
   function addTextElement() {
@@ -339,6 +477,10 @@ function ElementTransformControls({
       ...element,
       transform: { ...element.transform },
     }));
+    const nextExtraDevices = (slide.extraDevices || []).map((layer) => ({
+      ...layer,
+      transform: { ...layer.transform },
+    }));
     ranked.forEach((eid, i) => {
       const cur = getTransform(eid);
       if (!cur) return;
@@ -346,11 +488,18 @@ function ElementTransformControls({
         const textId = textElementKey(eid);
         const textElement = nextTextElements.find((element) => element.id === textId);
         if (textElement) textElement.transform = { ...textElement.transform, zIndex: i + 1 };
+      } else if (isExtraDeviceId(eid)) {
+        const layer = nextExtraDevices.find((item) => item.id === extraDeviceKey(eid));
+        if (layer) layer.transform = { ...layer.transform, zIndex: i + 1 };
       } else if (isBuiltInElementId(eid)) {
         nextTransforms[eid] = { ...cur, zIndex: i + 1 };
       }
     });
-    onChange({ transforms: nextTransforms, textElements: nextTextElements });
+    onChange({
+      transforms: nextTransforms,
+      textElements: nextTextElements,
+      ...(nextExtraDevices.length > 0 ? { extraDevices: nextExtraDevices } : {}),
+    });
   }
 
   return (
@@ -364,16 +513,29 @@ function ElementTransformControls({
               : "Click an element on the canvas to fine-tune its rotation and stacking."}
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-7 shrink-0 px-2 text-xs"
-          onClick={addTextElement}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Text
-        </Button>
+        <div className="flex shrink-0 gap-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={addDeviceLayer}
+            title="Add a third+ device layer (uses the primary screenshot)"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Device
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={addTextElement}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Text
+          </Button>
+        </div>
       </div>
 
       {activeId ? (
@@ -381,6 +543,7 @@ function ElementTransformControls({
           activeId={activeId}
           transform={activeTransform}
           textElement={activeTextElement || undefined}
+          extraDevice={activeExtraDevice}
           locale={locale}
           onRotate={(rotation) => patchElement(activeId, { rotation })}
           onReorder={(dir) => reorder(activeId, dir)}
@@ -392,6 +555,12 @@ function ElementTransformControls({
           }}
           onDeleteText={() => {
             if (activeTextElement) deleteTextElement(activeTextElement);
+          }}
+          onExtraPatch={(patch) => {
+            if (activeExtraDevice) patchExtraDevice(activeExtraDevice.id, patch);
+          }}
+          onDeleteExtra={() => {
+            if (activeExtraDevice) deleteExtraDevice(activeExtraDevice);
           }}
         />
       ) : (
@@ -407,22 +576,28 @@ function ActiveElementPanel({
   activeId,
   transform,
   textElement,
+  extraDevice,
   locale,
   onRotate,
   onReorder,
   onTextChange,
   onTextPatch,
   onDeleteText,
+  onExtraPatch,
+  onDeleteExtra,
 }: {
   activeId: ElementId;
   transform: ElementTransform | undefined;
   textElement?: TextElement;
+  extraDevice?: DeviceLayer;
   locale: string;
   onRotate: (rotation: number) => void;
   onReorder: (dir: "front" | "back" | "up" | "down") => void;
   onTextChange: (value: string) => void;
   onTextPatch: (patch: Partial<TextElement>) => void;
   onDeleteText: () => void;
+  onExtraPatch: (patch: Partial<DeviceLayer>) => void;
+  onDeleteExtra: () => void;
 }) {
   const engaged = !!transform;
   const rotation = transform?.rotation ?? 0;
@@ -434,15 +609,15 @@ function ActiveElementPanel({
           {textElement && <Type className="h-3.5 w-3.5" />}
           {label}
         </span>
-        {textElement ? (
+        {textElement || extraDevice ? (
           <Button
             type="button"
             variant="ghost"
             size="icon"
             className="h-6 w-6 hover:text-destructive"
-            onClick={onDeleteText}
-            title="Delete text element"
-            aria-label="Delete text element"
+            onClick={textElement ? onDeleteText : onDeleteExtra}
+            title={textElement ? "Delete text element" : "Delete device layer"}
+            aria-label={textElement ? "Delete text element" : "Delete device layer"}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
@@ -457,6 +632,14 @@ function ActiveElementPanel({
           locale={locale}
           onTextChange={onTextChange}
           onTextPatch={onTextPatch}
+        />
+      )}
+
+      {extraDevice && (
+        <DeviceLayerPanel
+          layer={extraDevice}
+          locale={locale}
+          onPatch={onExtraPatch}
         />
       )}
 
@@ -499,6 +682,65 @@ function ActiveElementPanel({
           </LayerButton>
         </div>
       </div>
+    </div>
+  );
+}
+
+function DeviceLayerPanel({
+  layer,
+  locale,
+  onPatch,
+}: {
+  layer: DeviceLayer;
+  locale: string;
+  onPatch: (patch: Partial<DeviceLayer>) => void;
+}) {
+  return (
+    <div className="space-y-2 rounded border bg-muted/30 p-2">
+      <ScreenshotPicker
+        label="Layer screenshot"
+        value={pickScreenshot(layer.screenshot, locale)}
+        locale={locale}
+        onChange={(v) => onPatch({ screenshot: writeLocalized(layer.screenshot, locale, v) })}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <Label className="text-[11px] text-muted-foreground">Frame</Label>
+          <Select
+            value={layer.frameStyle ?? "real"}
+            onValueChange={(v) => onPatch({ frameStyle: v as FrameStyle })}
+          >
+            <SelectTrigger className="h-7 text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(Object.keys(FRAME_STYLE_LABEL) as FrameStyle[]).map((value) => (
+                <SelectItem key={value} value={value}>
+                  {FRAME_STYLE_LABEL[value]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-[11px] text-muted-foreground">
+            Opacity · {Math.round((layer.opacity ?? 1) * 100)}%
+          </Label>
+          <input
+            type="range"
+            min={0.2}
+            max={1}
+            step={0.05}
+            value={layer.opacity ?? 1}
+            onChange={(e) => onPatch({ opacity: Number(e.target.value) })}
+            className="w-full"
+            aria-label="Device layer opacity"
+          />
+        </div>
+      </div>
+      <p className="text-[10px] text-muted-foreground">
+        Empty screenshot reuses the primary screenshot.
+      </p>
     </div>
   );
 }
@@ -603,11 +845,13 @@ function LayerButton({
 
 function elementLabel(id: ElementId): string {
   if (isBuiltInElementId(id)) return ELEMENT_LABEL[id];
+  if (isExtraDeviceId(id)) return "Device layer";
   return "Text";
 }
 
 function defaultZ(id: ElementId): number {
   if (isTextElementId(id)) return 5;
+  if (isExtraDeviceId(id)) return 2;
   if (id === "deviceSecondary") return 2;
   if (id === "device") return 3;
   return 4; // caption on top

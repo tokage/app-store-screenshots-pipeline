@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="2796" viewBox="0 0 1290 2796">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#120A2A"/>
+      <stop offset="0.45" stop-color="#3B1B55"/>
+      <stop offset="0.72" stop-color="#9C3F63"/>
+      <stop offset="0.88" stop-color="#E9805A"/>
+      <stop offset="1" stop-color="#F7BE7A"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFE5B0" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#FFC16B" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#FFC16B" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="haze" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="70"/>
+    </filter>
+  </defs>
+  <rect width="1290" height="2796" fill="url(#sky)"/>
+  <circle cx="820" cy="2180" r="520" fill="url(#sun)" filter="url(#haze)"/>
+  <path d="M0 2320 C 240 2210, 430 2290, 640 2250 S 1010 2180, 1290 2280 V2796 H0 Z" fill="#161029" opacity="0.82"/>
+  <path d="M0 2480 C 300 2390, 520 2470, 780 2410 S 1100 2360, 1290 2440 V2796 H0 Z" fill="#0B0718" opacity="0.9"/>
+</svg>

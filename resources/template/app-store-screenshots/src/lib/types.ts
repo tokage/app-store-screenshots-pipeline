@@ -34,7 +34,43 @@ export type ElementTransform = {
 
 export type BuiltInElementId = "caption" | "device" | "deviceSecondary";
 export type TextElementId = `text:${string}`;
-export type ElementId = BuiltInElementId | TextElementId;
+// Extra device layers are user-added peers of `device`; the id is derived from
+// the layer id so the same selection/transform plumbing works for every layer.
+export type ExtraDeviceId = `device:${string}`;
+export type ElementId = BuiltInElementId | TextElementId | ExtraDeviceId;
+
+// Device chrome style. `real` keeps the CSS/PNG bezel, `solid` draws a flat
+// silhouette, and `none` prints the screenshot as a rounded card.
+export type FrameStyle = "real" | "solid" | "none";
+
+// Per-slide background. `theme` (or omitting the field) keeps the project
+// theme's gradient + blobs; the other types let a single screen take a photo,
+// a flat color, or a two-stop gradient without forking the whole theme.
+export type BackgroundType = "theme" | "solid" | "gradient" | "image";
+export type BackgroundOverlay = "none" | "dark" | "light" | "bottom" | "top";
+
+export type SlideBackground = {
+  type?: BackgroundType;
+  /** Solid fill (solid) */
+  color?: string;
+  /** Two-stop gradient (gradient) */
+  gradient?: [string, string];
+  /** Gradient angle in degrees (gradient), default 160 */
+  gradientAngle?: number;
+  /** Path under /public or a data: URL (image) */
+  image?: string;
+  /** object-position percentages (image), default 50/50 */
+  imagePositionX?: number;
+  imagePositionY?: number;
+  /** In connected mode, stretch the image across the whole deck instead of
+   * repeating it per screen. The image is clipped per screen, so this is how
+   * a single photo stays continuous across the deck. */
+  panorama?: boolean;
+  /** Legibility scrim drawn between the image/gradient and the content. */
+  overlay?: BackgroundOverlay;
+  /** Theme decorations (the two accent blobs). Defaults to true on theme. */
+  blobs?: boolean;
+};
 
 export type SelectedElement = {
   slideId: string;
@@ -46,6 +82,16 @@ export type SelectedElement = {
 // lib/locale.ts). The set of locales a project targets lives on
 // ProjectState.locales.
 export type LocalizedText = Partial<Record<string, string>>;
+
+export type DeviceLayer = {
+  id: string;
+  /** Per-locale screenshot path; empty falls back to the primary screenshot. */
+  screenshot: LocalizedText;
+  transform: ElementTransform;
+  /** Per-layer override; otherwise the slide/project frame style applies. */
+  frameStyle?: FrameStyle;
+  opacity?: number;
+};
 
 export type TextElement = {
   id: string;
@@ -65,9 +111,19 @@ export type Slide = {
   screenshot: LocalizedText;   // per-locale screenshot path — may contain {locale}
   screenshotSecondary?: LocalizedText; // for two-devices layout — may contain {locale}
   inverted?: boolean;         // dark background variant
+  /** One-off background for this screen; absent = follow the theme. */
+  background?: SlideBackground;
+  /** Caption alignment override; defaults to the layout's alignment. */
+  captionAlign?: "left" | "center";
+  /** Device chrome for this screen; absent = real. */
+  frameStyle?: FrameStyle;
+  /** Solid-frame fill for this screen (only used when frameStyle is solid). */
+  frameColor?: string;
   // Per-element overrides; when present, replaces layout default placement.
   transforms?: Partial<Record<BuiltInElementId, ElementTransform>>;
   textElements?: TextElement[];
+  /** Additional device layers beyond the primary/secondary pair. */
+  extraDevices?: DeviceLayer[];
 };
 
 export type ThemeId =
@@ -75,7 +131,11 @@ export type ThemeId =
   | "dark-bold"
   | "warm-editorial"
   | "ocean-fresh"
-  | "bloom-roast";
+  | "bloom-roast"
+  | "midnight-glow"
+  | "sunset-pop"
+  | "paper-ink"
+  | "mint-studio";
 
 export type Theme = {
   id: string;

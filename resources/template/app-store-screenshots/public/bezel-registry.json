@@ -1,10 +1,11 @@
 {
-  "_doc": "Auto-detected device bezel metadata. Updated by probe_bezel.py. Used to composite screen captures into device mockups.",
-  "_probe_script": "scripts/probe_bezel.py",
+  "_doc": "Historical bezel measurements for the sample mockups. NOT read at runtime: device frames are composed in src/components/editor/device-frames.tsx (iPhone/Watch composite PNG overlays, iPad/Duo are drawn in CSS). Kept as the source of the numbers quoted in the frame comments.",
+  "_status": "unused-legacy",
   "devices": {
     "ipad": {
       "mockup": "public/ipad-mockup.png",
-      "bezel_data": "public/ipad-mockup.bezel.json"
+      "bezel_data": "public/ipad-mockup.bezel.json",
+      "_note": "ipad-mockup.png carries a 146px bezel on all four sides (8.2% of 1780px width) while the iPhone mockup is 5.1%. That is why the iPad frame no longer composites this PNG."
     }
   }
 }

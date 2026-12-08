@@ -1,4 +1,4 @@
-import type { Device, Orientation, SlideLayout, Theme, ThemeId } from "./types";
+import type { Device, FrameStyle, Orientation, SlideLayout, Theme, ThemeId } from "./types";
 
 // ---------- Canvas dimensions (design at largest required resolution) ----------
 export const CANVAS: Record<Device, { w: number; h: number; wL?: number; hL?: number }> = {
@@ -57,6 +57,32 @@ export function supportsLandscape(device: Device): boolean {
   return device in EXPORT_SIZES_LANDSCAPE;
 }
 
+// ---------- Canvas + frame geometry (resolution-independent helpers) ----------
+// Presets and any code outside the renderer need these without importing a
+// React component (which would create a cycle and make presets untestable).
+
+export function canvasSize(device: Device, orientation: Orientation) {
+  const c = CANVAS[device];
+  if ((device === "android-7" || device === "android-10") && orientation === "landscape") {
+    return { cW: c.wL!, cH: c.hL! };
+  }
+  return { cW: c.w, cH: c.h };
+}
+
+/** Frame aspect ratio (width / height) for a device, matching device-frames.tsx. */
+export function frameAspectFor(device: Device, orientation: Orientation): number {
+  switch (device) {
+    case "iphone":      return MK_RATIO;
+    case "iphone-duo":  return DUO_RATIO;
+    case "watch-45mm":  return WATCH_RATIO;
+    case "android":     return 9 / 19.5;
+    case "ipad":        return IPAD_RATIO;
+    case "android-7":
+    case "android-10":  return orientation === "landscape" ? 8 / 5 : 5 / 8;
+    default:            return 1;
+  }
+}
+
 export function getExportSizes(device: Device, orientation: Orientation): ExportSize[] {
   if (orientation === "landscape") {
     return EXPORT_SIZES_LANDSCAPE[device] || EXPORT_SIZES[device];
@@ -80,15 +106,9 @@ export const PHONE_SCREEN = {
   RY: (126 / 1990) * 100,
 };
 
-// iPad mockup screen overlay (measured from ipad-mockup.png by probe_bezel.py)
-export const IPAD_SCREEN = {
-  L: (146 / 1780) * 100,
-  T: (142 / 2550) * 100,
-  W: (1488 / 1780) * 100,
-  H: (2266 / 2550) * 100,
-  RX: (48 / 1488) * 100,
-  RY: (48 / 2266) * 100,
-};
+// iPad 不再用样机 PNG + 屏幕内嵌框（ipad-mockup.png 的黑边占比 8.2%，远超
+// iPhone 的 5.1%，加框后边框过宽、挤压截图）。整机边框改由 device-frames.tsx
+// 的 IPad 用 CSS 绘制（SIDE/TOP 常量），故这里不再需要 IPAD_SCREEN 坐标。
 
 // Apple Watch 45mm mockup screen overlay (measured from watch-mockup.png)
 export const WATCH_SCREEN = {
@@ -186,6 +206,46 @@ export const THEMES: Record<string, Theme> = {
     accent: "#B8794A",
     muted: "#65736B",
   },
+  "midnight-glow": {
+    id: "midnight-glow",
+    name: "Midnight Glow",
+    bg: "#070B1A",
+    bgAlt: "#F4F1EA",
+    fg: "#F4F1EA",
+    fgAlt: "#070B1A",
+    accent: "#8B7CFF",
+    muted: "#8B93A7",
+  },
+  "sunset-pop": {
+    id: "sunset-pop",
+    name: "Sunset Pop",
+    bg: "#FF7A3D",
+    bgAlt: "#21103B",
+    fg: "#21103B",
+    fgAlt: "#FFF4E8",
+    accent: "#FFD166",
+    muted: "#8A4B33",
+  },
+  "paper-ink": {
+    id: "paper-ink",
+    name: "Paper & Ink",
+    bg: "#F3EDE3",
+    bgAlt: "#141414",
+    fg: "#141414",
+    fgAlt: "#F3EDE3",
+    accent: "#C2542D",
+    muted: "#766A5C",
+  },
+  "mint-studio": {
+    id: "mint-studio",
+    name: "Mint Studio",
+    bg: "#E6F2EB",
+    bgAlt: "#0D2B22",
+    fg: "#0D2B22",
+    fgAlt: "#E6F2EB",
+    accent: "#1D8F69",
+    muted: "#5A756B",
+  },
 };
 
 export function themeById(themeId: string | undefined): Theme {
@@ -196,7 +256,12 @@ export function hasTheme(themeId: string | undefined): boolean {
   return !!themeId && !!THEMES[themeId];
 }
 
-export const STORAGE_KEY = "app-store-screenshots:project:v1";
+// 项目专属 localStorage key：同一台机器上多个项目共用 localhost 时避免串缓存。
+// 启动编辑器时设置 NEXT_PUBLIC_ASC_PROJECT_ID=<projectId>（或写进 editor/.env.local）。
+export const STORAGE_KEY =
+  process.env.NEXT_PUBLIC_ASC_PROJECT_ID
+    ? `asc:project:${process.env.NEXT_PUBLIC_ASC_PROJECT_ID}`
+    : "app-store-screenshots:project:v1";
 export const PROJECT_SCHEMA_VERSION = 2;
 
 export const DEVICE_LABEL: Record<Device, string> = {
@@ -222,6 +287,12 @@ export const LAYOUT_LABEL: Record<SlideLayout, string> = {
 };
 
 // Short description shown under each layout name
+export const FRAME_STYLE_LABEL: Record<FrameStyle, string> = {
+  real: "Realistic bezel",
+  solid: "Solid silhouette",
+  none: "Frameless",
+};
+
 export const LAYOUT_HINT: Record<SlideLayout, string> = {
   hero: "Headline above, device at bottom",
   "device-bottom": "Headline top, device anchored below",

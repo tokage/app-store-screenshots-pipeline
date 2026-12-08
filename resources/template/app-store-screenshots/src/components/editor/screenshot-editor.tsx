@@ -11,9 +11,16 @@ import {
 } from "@/lib/constants";
 import type { ExportSize } from "@/lib/constants";
 import { detectPlatform, nid } from "@/lib/defaults";
-import { isBuiltInElementId, isTextElementId, textElementKey } from "@/lib/elements";
+import {
+  extraDeviceKey,
+  isBuiltInElementId,
+  isExtraDeviceId,
+  isTextElementId,
+  textElementKey,
+} from "@/lib/elements";
 import { preloadImages } from "@/lib/image-cache";
 import { pickScreenshot, pickText, resolveScreenshot, writeLocalized } from "@/lib/locale";
+import { applyPresetToSlides, type TemplatePreset } from "@/lib/presets";
 import { useProject } from "@/lib/storage";
 import type {
   BuiltInElementId,
@@ -24,9 +31,10 @@ import type {
   Slide,
 } from "@/lib/types";
 import { Inspector } from "./inspector";
+import { PresetGallery } from "./preset-gallery";
 import { PreviewStage } from "./preview-stage";
 import { Sidebar } from "./sidebar";
-import { DeckCanvas, getCanvas } from "./slide-canvas";
+import { DeckCanvas, fitCaptionsIn, getCanvas } from "./slide-canvas";
 import { Toolbar } from "./toolbar";
 
 export function ScreenshotEditor() {
@@ -38,6 +46,7 @@ export function ScreenshotEditor() {
   const [exportLocaleOverride, setExportLocaleOverride] = React.useState<string | null>(null);
   const [exportSlideIndex, setExportSlideIndex] = React.useState(0);
   const [exportSizeKey, setExportSizeKey] = React.useState<string>("_all");
+  const [presetOpen, setPresetOpen] = React.useState(false);
 
   // Reset size selection when device or orientation changes
   React.useEffect(() => {
@@ -85,7 +94,10 @@ export function ScreenshotEditor() {
     // Preload every locale variant so bulk export doesn't race image loads.
     const allSlides: Slide[] = Object.values(state.slidesByDevice).flat();
     for (const s of allSlides) {
-      for (const field of [s.screenshot, s.screenshotSecondary]) {
+      const bgImage = s.background?.type === "image" ? s.background.image : undefined;
+      if (bgImage && !bgImage.startsWith("data:")) paths.add(bgImage);
+      const fields = [s.screenshot, s.screenshotSecondary, ...(s.extraDevices || []).map((l) => l.screenshot)];
+      for (const field of fields) {
         if (!field) continue;
         for (const loc of state.locales) {
           const raw = pickText(field, loc);
@@ -197,6 +209,53 @@ export function ScreenshotEditor() {
     [setState],
   );
 
+  const patchAllSlides = React.useCallback(
+    (patch: Partial<Slide>) => {
+      setState((prev) => ({
+        ...prev,
+        slidesByDevice: {
+          ...prev.slidesByDevice,
+          [prev.device]: (prev.slidesByDevice[prev.device] || []).map((slide) => ({
+            ...slide,
+            ...patch,
+          })),
+        },
+      }));
+    },
+    [setState],
+  );
+
+  const applyPreset = React.useCallback(
+    (preset: TemplatePreset) => {
+      setState((prev) => {
+        const slides = prev.slidesByDevice[prev.device] || [];
+        return {
+          ...prev,
+          themeId: preset.themeId,
+          slidesByDevice: {
+            ...prev.slidesByDevice,
+            [prev.device]: applyPresetToSlides(preset, slides, prev.device, prev.orientation),
+          },
+        };
+      });
+      setSelectedElement(null);
+      setPresetOpen(false);
+      toast.success(`${preset.name} applied`, {
+        description: "Copy and screenshots are kept. Press Cmd/Ctrl+Z to undo.",
+        duration: 5000,
+      });
+    },
+    [setState],
+  );
+
+  const setThemeOnly = React.useCallback(
+    (themeId: string) => {
+      setState((prev) => ({ ...prev, themeId }));
+      toast.success("Theme updated");
+    },
+    [setState],
+  );
+
   const patchLocalized = React.useCallback(
     (slide: Slide, key: "label" | "headline", value: string) => {
       patchSlide(slide.id, {
@@ -220,6 +279,15 @@ export function ScreenshotEditor() {
                 ...slide,
                 textElements: (slide.textElements || []).map((element) =>
                   element.id === textId ? { ...element, transform } : element,
+                ),
+              };
+            }
+            if (isExtraDeviceId(elementId)) {
+              const layerId = extraDeviceKey(elementId);
+              return {
+                ...slide,
+                extraDevices: (slide.extraDevices || []).map((layer) =>
+                  layer.id === layerId ? { ...layer, transform } : layer,
                 ),
               };
             }
@@ -288,6 +356,12 @@ export function ScreenshotEditor() {
             id: nid(),
             text: { ...element.text },
             transform: { ...element.transform },
+          })),
+          extraDevices: src.extraDevices?.map((layer) => ({
+            ...layer,
+            id: nid(),
+            screenshot: { ...layer.screenshot },
+            transform: { ...layer.transform },
           })),
         };
         const next = [...slides.slice(0, idx + 1), copy, ...slides.slice(idx + 1)];
@@ -466,6 +540,10 @@ export function ScreenshotEditor() {
             continue;
           }
           try {
+            // 导出前对「即将被 clone 的这个 DOM 节点」重跑一遍标题自适应：
+            // 预览态的 fit 可能发生在字体/容器就绪之前，而 modern-screenshot 是
+            // 按当前行内样式克隆的，所以导出必须以此刻的真实节点为准。
+            fitCaptionsIn(el);
             const dataUrl = await captureSlide(el, cW, cH, size.w, size.h);
             const base64 = dataUrl.split(",")[1] || "";
             const filename = `${String(i + 1).padStart(2, "0")}-${slide.layout}.jpg`;
@@ -607,6 +685,7 @@ export function ScreenshotEditor() {
         orientation={state.orientation}
         setOrientation={(v) => setState((p) => ({ ...p, orientation: v }))}
         onExport={exportAll}
+        onOpenPresets={() => setPresetOpen(true)}
         onResetAll={() => {
           reset();
           setActiveSlideId(null);
@@ -685,7 +764,9 @@ export function ScreenshotEditor() {
               selectedElementId={
                 selectedElement?.slideId === activeSlide.id ? selectedElement.elementId : null
               }
+              connectedCanvas={state.connectedCanvas}
               onChange={(patch) => patchSlide(activeSlide.id, patch)}
+              onChangeAll={patchAllSlides}
               onSelectElement={(elementId) =>
                 setSelectedElement(
                   elementId ? { slideId: activeSlide.id, elementId } : null,
@@ -700,6 +781,17 @@ export function ScreenshotEditor() {
           )}
         </aside>
       </div>
+
+      <PresetGallery
+        open={presetOpen}
+        onOpenChange={setPresetOpen}
+        device={state.device}
+        orientation={state.orientation}
+        themeId={state.themeId}
+        disabled={busy}
+        onApplyPreset={applyPreset}
+        onThemeChange={setThemeOnly}
+      />
 
       {/* Off-screen export container — full-resolution canvases for modern-screenshot. */}
       <div
