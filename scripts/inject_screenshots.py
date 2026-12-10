@@ -175,12 +175,12 @@ def main() -> int:
             failures.append(f"第 {idx + 1} 格的 screenshot 没有 {{locale}} 占位")
             continue
         image_slides.append((idx, slide, slug, tpl))
-    if not image_slides:
-        print("✗ 没有任何一格需要注入图片（全部 screenshot 为空）", file=sys.stderr)
-        return 2
     if failures:
         for item in failures:
             print("  - " + item, file=sys.stderr)
+        return 2
+    if not image_slides:
+        print("✗ 没有任何一格需要注入图片（全部 screenshot 为空）", file=sys.stderr)
         return 2
 
     for loc in locales:

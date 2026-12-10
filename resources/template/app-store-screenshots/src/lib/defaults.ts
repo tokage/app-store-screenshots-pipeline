@@ -114,14 +114,14 @@ function watchStarter(): Slide[] {
       layout: "hero",
       label: en("ON YOUR WRIST"),
       headline: en("Tap to capture\nany thought."),
-      screenshot: en("/screenshots/apple/watch-45mm/{locale}/01.png"),
+      screenshot: {},
     },
     {
       id: "wtc_02",
       layout: "device-bottom",
       label: en("HISTORY"),
       headline: en("All your\nrecordings."),
-      screenshot: en("/screenshots/apple/watch-45mm/{locale}/02.png"),
+      screenshot: {},
     },
     {
       id: "wtc_03",

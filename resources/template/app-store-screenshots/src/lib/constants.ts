@@ -94,7 +94,7 @@ export function getExportSizes(device: Device, orientation: Orientation): Export
 export const MK_RATIO    = 1022 / 2082; // iPhone PNG mockup
 export const TAB_P_RATIO = 0.667;        // tablet portrait
 export const TAB_L_RATIO = 1.5;          // tablet landscape
-export const IPAD_RATIO  = 1780 / 2550;  // iPad Pro 11" mockup (full image)
+export const IPAD_RATIO  = 2224 / 2912;  // 13" iPad CSS bezel sized for exact 3:4 (2064x2752) inner screen
 
 // iPhone mockup screen overlay (pre-measured)
 export const PHONE_SCREEN = {
